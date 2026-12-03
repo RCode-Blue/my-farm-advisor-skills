@@ -336,6 +336,52 @@ def _get_observations_html(year: int, event_data: Dict[int, Any]) -> str:
     return obs_html
 
 
+def _get_split_panels_html(
+    field_id: str,
+    year: int,
+    dashboard_info: Dict
+) -> str:
+    """
+    Generate HTML for split panel images with captions.
+    
+    Looks for individual panel PNG files in the same directory as the
+    combined dashboard and embeds them with descriptive captions.
+    """
+    from pathlib import Path
+    
+    panel_names = [
+        ('panel1_ndvi', 'Sentinel NDVI trajectory, interpolated from observations, with phenological markers (green-up, peak, senescence).'),
+        ('panel2_precip', 'Daily precipitation bars showing planting window, heavy-rain events (>25 mm), and dry-spell periods.'),
+        ('panel3_temp', 'Temperature extremes (Tmax/Tmin), 7-day moving average, frost risk zone (<0°C) and heat stress zone (>35°C).'),
+        ('panel4_gdd', 'Cumulative Growing Degree Days (base 10°C, capped 30°C), field vs. county and state comparisons.'),
+        ('panel5_water', 'Soil water balance (FAO-56), storage depletion, deficit zones, and water stress periods.')
+    ]
+    
+    crop_safe = dashboard_info.get('crop', 'crop').lower().replace('/', '_').replace(' ', '_')
+    base_dir = Path(dashboard_info.get('relative_path', '')).parent
+    
+    panels_html = '<div class="panels-grid">\n'
+    
+    for panel_num, (panel_key, caption) in enumerate(panel_names, 1):
+        panel_filename = f"{field_id}_{year}_{crop_safe}_{panel_key}.png"
+        panel_path = base_dir / panel_filename if base_dir != Path('.') else Path(panel_filename)
+        
+        # Adjust path to be relative to HTML file location
+        try:
+            rel_path = str(panel_path)
+        except:
+            rel_path = panel_filename
+        
+        panels_html += f'    <div class="panel-item">\n'
+        panels_html += f'        <img src="{rel_path}" alt="{panel_key.replace("_", " ").title()}" class="panel-image">\n'
+        panels_html += f'        <div class="panel-caption">{caption}</div>\n'
+        panels_html += f'    </div>\n'
+    
+    panels_html += '</div>\n'
+    
+    return panels_html
+
+
 def _generate_html(
     field_id: str,
     title: str,
@@ -364,6 +410,9 @@ def _generate_html(
         
         style = "display: none;" if year != sorted_years[0] else "display: block;"
         
+        # Generate split panel HTML if available
+        split_panels_html = _get_split_panels_html(field_id, year, info)
+        
         galleries_html += f"""
     <div id="year-{year}" class="year-gallery" style="{style}">
         <div class="gallery-header">
@@ -371,9 +420,7 @@ def _generate_html(
             {metadata_html}
         </div>
         
-        <div class="dashboard-container">
-            <img src="{info['relative_path']}" alt="Dashboard for {year}" class="dashboard-image">
-        </div>
+        {split_panels_html}
         
         {observations_html}
         {events_html}
@@ -658,7 +705,37 @@ def _generate_html(
                 grid-template-columns: 1fr;
             }}
         }}
-    </style>
+
+        .panels-grid {{
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 30px;
+            margin: 30px 0;
+        }}
+        
+        .panel-item {{
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        }}
+        
+        .panel-image {{
+            width: 100%;
+            height: auto;
+            display: block;
+            background: #f8f9fa;
+        }}
+        
+        .panel-caption {{
+            background: #f8f9fa;
+            padding: 12px 15px;
+            border-top: 1px solid #e0e0e0;
+            font-size: 0.95em;
+            color: #555;
+            font-style: italic;
+            line-height: 1.5;
+        }}
+        </style>
 </head>
 <body>
     <div class="container">

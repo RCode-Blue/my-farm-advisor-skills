@@ -276,7 +276,37 @@
                 grid-template-columns: 1fr;
             }
         }
-    </style>
+
+        .panels-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 30px;
+            margin: 30px 0;
+        }
+        
+        .panel-item {
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        }
+        
+        .panel-image {
+            width: 100%;
+            height: auto;
+            display: block;
+            background: #f8f9fa;
+        }
+        
+        .panel-caption {
+            background: #f8f9fa;
+            padding: 12px 15px;
+            border-top: 1px solid #e0e0e0;
+            font-size: 0.95em;
+            color: #555;
+            font-style: italic;
+            line-height: 1.5;
+        }
+        </style>
 </head>
 <body>
     <div class="container">
@@ -319,9 +349,29 @@
     </div>
         </div>
         
-        <div class="dashboard-container">
-            <img src="ia-r1-20_2021_soybeans_dashboard.png" alt="Dashboard for 2021" class="dashboard-image">
-        </div>
+        <div class="panels-grid">
+    <div class="panel-item">
+        <img src="ia-r1-20_2021_soybeans_panel1_ndvi.png" alt="Panel1 Ndvi" class="panel-image">
+        <div class="panel-caption">Sentinel NDVI trajectory, interpolated from observations, with phenological markers (green-up, peak, senescence).</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2021_soybeans_panel2_precip.png" alt="Panel2 Precip" class="panel-image">
+        <div class="panel-caption">Daily precipitation bars showing planting window, heavy-rain events (>25 mm), and dry-spell periods.</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2021_soybeans_panel3_temp.png" alt="Panel3 Temp" class="panel-image">
+        <div class="panel-caption">Temperature extremes (Tmax/Tmin), 7-day moving average, frost risk zone (<0°C) and heat stress zone (>35°C).</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2021_soybeans_panel4_gdd.png" alt="Panel4 Gdd" class="panel-image">
+        <div class="panel-caption">Cumulative Growing Degree Days (base 10°C, capped 30°C), field vs. county and state comparisons.</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2021_soybeans_panel5_water.png" alt="Panel5 Water" class="panel-image">
+        <div class="panel-caption">Soil water balance (FAO-56), storage depletion, deficit zones, and water stress periods.</div>
+    </div>
+</div>
+
         
         <div class="observations-section">
 <h3>Observations</h3>
@@ -362,9 +412,29 @@
     </div>
         </div>
         
-        <div class="dashboard-container">
-            <img src="ia-r1-20_2022_corn_dashboard.png" alt="Dashboard for 2022" class="dashboard-image">
-        </div>
+        <div class="panels-grid">
+    <div class="panel-item">
+        <img src="ia-r1-20_2022_corn_panel1_ndvi.png" alt="Panel1 Ndvi" class="panel-image">
+        <div class="panel-caption">Sentinel NDVI trajectory, interpolated from observations, with phenological markers (green-up, peak, senescence).</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2022_corn_panel2_precip.png" alt="Panel2 Precip" class="panel-image">
+        <div class="panel-caption">Daily precipitation bars showing planting window, heavy-rain events (>25 mm), and dry-spell periods.</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2022_corn_panel3_temp.png" alt="Panel3 Temp" class="panel-image">
+        <div class="panel-caption">Temperature extremes (Tmax/Tmin), 7-day moving average, frost risk zone (<0°C) and heat stress zone (>35°C).</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2022_corn_panel4_gdd.png" alt="Panel4 Gdd" class="panel-image">
+        <div class="panel-caption">Cumulative Growing Degree Days (base 10°C, capped 30°C), field vs. county and state comparisons.</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2022_corn_panel5_water.png" alt="Panel5 Water" class="panel-image">
+        <div class="panel-caption">Soil water balance (FAO-56), storage depletion, deficit zones, and water stress periods.</div>
+    </div>
+</div>
+
         
         <div class="observations-section">
 <h3>Observations</h3>
@@ -405,9 +475,29 @@
     </div>
         </div>
         
-        <div class="dashboard-container">
-            <img src="ia-r1-20_2023_soybeans_dashboard.png" alt="Dashboard for 2023" class="dashboard-image">
-        </div>
+        <div class="panels-grid">
+    <div class="panel-item">
+        <img src="ia-r1-20_2023_soybeans_panel1_ndvi.png" alt="Panel1 Ndvi" class="panel-image">
+        <div class="panel-caption">Sentinel NDVI trajectory, interpolated from observations, with phenological markers (green-up, peak, senescence).</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2023_soybeans_panel2_precip.png" alt="Panel2 Precip" class="panel-image">
+        <div class="panel-caption">Daily precipitation bars showing planting window, heavy-rain events (>25 mm), and dry-spell periods.</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2023_soybeans_panel3_temp.png" alt="Panel3 Temp" class="panel-image">
+        <div class="panel-caption">Temperature extremes (Tmax/Tmin), 7-day moving average, frost risk zone (<0°C) and heat stress zone (>35°C).</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2023_soybeans_panel4_gdd.png" alt="Panel4 Gdd" class="panel-image">
+        <div class="panel-caption">Cumulative Growing Degree Days (base 10°C, capped 30°C), field vs. county and state comparisons.</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2023_soybeans_panel5_water.png" alt="Panel5 Water" class="panel-image">
+        <div class="panel-caption">Soil water balance (FAO-56), storage depletion, deficit zones, and water stress periods.</div>
+    </div>
+</div>
+
         
         <div class="observations-section">
 <h3>Observations</h3>
@@ -448,9 +538,29 @@
     </div>
         </div>
         
-        <div class="dashboard-container">
-            <img src="ia-r1-20_2024_corn_dashboard.png" alt="Dashboard for 2024" class="dashboard-image">
-        </div>
+        <div class="panels-grid">
+    <div class="panel-item">
+        <img src="ia-r1-20_2024_corn_panel1_ndvi.png" alt="Panel1 Ndvi" class="panel-image">
+        <div class="panel-caption">Sentinel NDVI trajectory, interpolated from observations, with phenological markers (green-up, peak, senescence).</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2024_corn_panel2_precip.png" alt="Panel2 Precip" class="panel-image">
+        <div class="panel-caption">Daily precipitation bars showing planting window, heavy-rain events (>25 mm), and dry-spell periods.</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2024_corn_panel3_temp.png" alt="Panel3 Temp" class="panel-image">
+        <div class="panel-caption">Temperature extremes (Tmax/Tmin), 7-day moving average, frost risk zone (<0°C) and heat stress zone (>35°C).</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2024_corn_panel4_gdd.png" alt="Panel4 Gdd" class="panel-image">
+        <div class="panel-caption">Cumulative Growing Degree Days (base 10°C, capped 30°C), field vs. county and state comparisons.</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2024_corn_panel5_water.png" alt="Panel5 Water" class="panel-image">
+        <div class="panel-caption">Soil water balance (FAO-56), storage depletion, deficit zones, and water stress periods.</div>
+    </div>
+</div>
+
         
         <div class="observations-section">
 <h3>Observations</h3>
@@ -491,9 +601,29 @@
     </div>
         </div>
         
-        <div class="dashboard-container">
-            <img src="ia-r1-20_2025_soybeans_dashboard.png" alt="Dashboard for 2025" class="dashboard-image">
-        </div>
+        <div class="panels-grid">
+    <div class="panel-item">
+        <img src="ia-r1-20_2025_soybeans_panel1_ndvi.png" alt="Panel1 Ndvi" class="panel-image">
+        <div class="panel-caption">Sentinel NDVI trajectory, interpolated from observations, with phenological markers (green-up, peak, senescence).</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2025_soybeans_panel2_precip.png" alt="Panel2 Precip" class="panel-image">
+        <div class="panel-caption">Daily precipitation bars showing planting window, heavy-rain events (>25 mm), and dry-spell periods.</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2025_soybeans_panel3_temp.png" alt="Panel3 Temp" class="panel-image">
+        <div class="panel-caption">Temperature extremes (Tmax/Tmin), 7-day moving average, frost risk zone (<0°C) and heat stress zone (>35°C).</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2025_soybeans_panel4_gdd.png" alt="Panel4 Gdd" class="panel-image">
+        <div class="panel-caption">Cumulative Growing Degree Days (base 10°C, capped 30°C), field vs. county and state comparisons.</div>
+    </div>
+    <div class="panel-item">
+        <img src="ia-r1-20_2025_soybeans_panel5_water.png" alt="Panel5 Water" class="panel-image">
+        <div class="panel-caption">Soil water balance (FAO-56), storage depletion, deficit zones, and water stress periods.</div>
+    </div>
+</div>
+
         
         <div class="observations-section">
 <h3>Observations</h3>
@@ -511,7 +641,7 @@
         
         <div class="footer">
             <p><strong>Field-Season Storylines</strong> - Aligned NDVI, Weather & GDD Analysis</p>
-            <p>Generated on 2026-12-03 03:09:35</p>
+            <p>Generated on 2026-12-03 03:14:28</p>
         </div>
     </div>
     
