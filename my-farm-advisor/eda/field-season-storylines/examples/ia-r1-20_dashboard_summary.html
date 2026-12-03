@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Field ia-r1-20 - Seasonal Analysis</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 40px 30px;
+            text-align: center;
+        }
+        
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+        
+        .header p {
+            font-size: 1.1em;
+            opacity: 0.9;
+        }
+        
+        .controls {
+            background: #f8f9fa;
+            padding: 20px;
+            border-bottom: 1px solid #dee2e6;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .year-btn {
+            padding: 10px 20px;
+            border: 2px solid #667eea;
+            background: white;
+            color: #667eea;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 1em;
+            font-weight: 600;
+            transition: all 0.3s ease;
+        }
+        
+        .year-btn:hover {
+            background: #667eea;
+            color: white;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+        }
+        
+        .year-btn.active {
+            background: #667eea;
+            color: white;
+        }
+        
+        .content {
+            padding: 30px;
+        }
+        
+        .year-gallery {
+            animation: fadeIn 0.3s ease-in-out;
+        }
+        
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+            }
+            to {
+                opacity: 1;
+            }
+        }
+        
+        .gallery-header {
+            margin-bottom: 30px;
+            border-bottom: 2px solid #f0f0f0;
+            padding-bottom: 20px;
+        }
+        
+        .gallery-header h2 {
+            color: #333;
+            margin-bottom: 15px;
+            font-size: 1.8em;
+        }
+        
+        .metadata {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-top: 10px;
+        }
+        
+        .metadata-item {
+            background: #f0f7ff;
+            padding: 12px;
+            border-left: 4px solid #667eea;
+            border-radius: 4px;
+        }
+        
+        .metadata-label {
+            font-weight: 600;
+            color: #667eea;
+            font-size: 0.9em;
+            text-transform: uppercase;
+        }
+        
+        .metadata-value {
+            color: #333;
+            font-size: 1.1em;
+            margin-top: 4px;
+        }
+        
+        .dashboard-container {
+            margin: 30px 0;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        }
+        
+        .dashboard-image {
+            width: 100%;
+            height: auto;
+            display: block;
+            background: #f8f9fa;
+        }
+        
+        .observations-section {
+            margin-top: 30px;
+            background: #f0f7ff;
+            padding: 20px;
+            border-radius: 8px;
+            border-left: 4px solid #667eea;
+        }
+        
+        .observations-section h3 {
+            color: #333;
+            margin-bottom: 15px;
+            font-size: 1.3em;
+        }
+        
+        .observations-section p {
+            color: #555;
+            margin-bottom: 12px;
+            line-height: 1.6;
+        }
+        
+        .events-section {
+            margin-top: 30px;
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 8px;
+        }
+        
+        .events-section h3 {
+            color: #333;
+            margin-bottom: 15px;
+            font-size: 1.3em;
+        }
+        
+        .events-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 15px;
+        }
+        
+        .event-card {
+            background: white;
+            padding: 15px;
+            border-radius: 6px;
+            border-left: 4px solid #667eea;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+        }
+        
+        .event-type {
+            display: inline-block;
+            background: #667eea;
+            color: white;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 0.8em;
+            font-weight: 600;
+            text-transform: uppercase;
+            margin-bottom: 8px;
+        }
+        
+        .event-type.dry_spell {
+            background: #e67e22;
+        }
+        
+        .event-type.heavy_rain {
+            background: #3498db;
+        }
+        
+        .event-type.heat_stress {
+            background: #e74c3c;
+        }
+        
+        .event-type.frost {
+            background: #2c3e50;
+        }
+        
+        .event-date {
+            font-weight: 600;
+            color: #667eea;
+            font-size: 0.9em;
+        }
+        
+        .event-description {
+            color: #555;
+            margin-top: 8px;
+            font-size: 0.95em;
+        }
+        
+        .footer {
+            background: #f8f9fa;
+            padding: 20px;
+            text-align: center;
+            color: #666;
+            border-top: 1px solid #dee2e6;
+            font-size: 0.9em;
+        }
+        
+        .footer p {
+            margin: 5px 0;
+        }
+        
+        @media (max-width: 768px) {
+            .header {
+                padding: 30px 20px;
+            }
+            
+            .header h1 {
+                font-size: 1.8em;
+            }
+            
+            .controls {
+                padding: 15px;
+                gap: 8px;
+            }
+            
+            .year-btn {
+                padding: 8px 15px;
+                font-size: 0.9em;
+            }
+            
+            .content {
+                padding: 15px;
+            }
+            
+            .metadata {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Field ia-r1-20 - Seasonal Analysis</h1>
+            <p>Field-Season Weather & Vegetation Analysis</p>
+        </div>
+        
+        <div class="controls">
+            <span style="color: #667; font-weight: 600;">Select Year:</span>
+            <button class="year-btn" onclick="showYear(2021)">2021</button><button class="year-btn" onclick="showYear(2022)">2022</button><button class="year-btn" onclick="showYear(2023)">2023</button><button class="year-btn" onclick="showYear(2024)">2024</button><button class="year-btn" onclick="showYear(2025)">2025</button>
+        </div>
+        
+        <div class="content">
+            
+    <div id="year-2021" class="year-gallery" style="display: block;">
+        <div class="gallery-header">
+            <h2>ia-r1-20 - 2021 (soybeans)</h2>
+            <div class="metadata">
+        <div class="metadata-item">
+            <div class="metadata-label">Crop</div>
+            <div class="metadata-value">soybeans</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Peak NDVI</div>
+            <div class="metadata-value">0.8485 on 2021-08-22</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Total Precipitation</div>
+            <div class="metadata-value">510.8 mm</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Cumulative GDD</div>
+            <div class="metadata-value">1765.2°C</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Detected Events</div>
+            <div class="metadata-value">0 events</div>
+        </div>
+    </div>
+        </div>
+        
+        <div class="dashboard-container">
+            <img src="ia-r1-20_2021_soybeans_dashboard.png" alt="Dashboard for 2021" class="dashboard-image">
+        </div>
+        
+        <div class="observations-section">
+<h3>Observations</h3>
+<p><strong>Rain:</strong> 511 mm total, heavy-rain events (>25 mm): Jun 26, Jul 14, Aug 27.</p>
+<p><strong>Dry spells:</strong> 8 runs of 8+ days with &lt;5 mm: May 09 (10d), May 31 (20d), Jul 15 (15d), Jul 31 (8d), Aug 09 (11d), Sep 04 (16d), Sep 21 (9d), Oct 02 (11d).</p>
+<p><strong>NDVI:</strong> Peak 0.85 on Aug 22, 6 Sentinel observations.</p>
+<p><strong>Water balance:</strong> ET₀ 803 mm, ET<sub>c</sub> 622 mm. Minimum storage 91 mm (25% AWC). Water stress: 2 period(s), 2021-08-02 to 2021-09-01, 2021-09-06 to 2021-10-23.</p>
+<p><strong>Temperature:</strong> Tmax 37.5°C, Tmin -2.2°C. Heat stress (Tmax &gt;35°C): Jun 05, Jun 08, Jun 10, Jun 13, Jun 17, Jul 05, Jul 23, Jul 27. Frost risk (Tmin &lt;0°C): Oct 23, Oct 31.</p>
+<p><strong>GDD:</strong> Field May–Oct 1825, Kossuth County annual 2052, Iowa mean annual 2109.</p>
+</div>
+        
+    </div>
+
+    <div id="year-2022" class="year-gallery" style="display: none;">
+        <div class="gallery-header">
+            <h2>ia-r1-20 - 2022 (corn)</h2>
+            <div class="metadata">
+        <div class="metadata-item">
+            <div class="metadata-label">Crop</div>
+            <div class="metadata-value">corn</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Peak NDVI</div>
+            <div class="metadata-value">0.5988 on 2022-08-04</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Total Precipitation</div>
+            <div class="metadata-value">383.0 mm</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Cumulative GDD</div>
+            <div class="metadata-value">1693.2°C</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Detected Events</div>
+            <div class="metadata-value">0 events</div>
+        </div>
+    </div>
+        </div>
+        
+        <div class="dashboard-container">
+            <img src="ia-r1-20_2022_corn_dashboard.png" alt="Dashboard for 2022" class="dashboard-image">
+        </div>
+        
+        <div class="observations-section">
+<h3>Observations</h3>
+<p><strong>Rain:</strong> 383 mm total, heavy-rain events (>25 mm): Jul 05, Aug 06.</p>
+<p><strong>Dry spells:</strong> 9 runs of 8+ days with &lt;5 mm: May 01 (10d), Jun 16 (8d), Jun 26 (8d), Jul 09 (14d), Jul 24 (13d), Aug 08 (10d), Aug 29 (12d), Sep 11 (12d), Sep 24 (38d).</p>
+<p><strong>NDVI:</strong> Peak 0.60 on Aug 04, 6 Sentinel observations.</p>
+<p><strong>Water balance:</strong> ET₀ 792 mm, ET<sub>c</sub> 908 mm. Minimum storage 0 mm (0% AWC). Water stress: 1 period(s), 2022-06-23 to 2022-10-31.</p>
+<p><strong>Temperature:</strong> Tmax 38.8°C, Tmin -6.6°C. Heat stress (Tmax &gt;35°C): Jun 29, Jul 18, Jul 22, Jul 23, Aug 02, Aug 05, Sep 20. Frost risk (Tmin &lt;0°C): Oct 08, Oct 14, Oct 15, Oct 16, Oct 17, Oct 18, Oct 19, Oct 26.</p>
+<p><strong>GDD:</strong> Field May–Oct 1736, Kossuth County annual 1961, Iowa mean annual 2041.</p>
+</div>
+        
+    </div>
+
+    <div id="year-2023" class="year-gallery" style="display: none;">
+        <div class="gallery-header">
+            <h2>ia-r1-20 - 2023 (soybeans)</h2>
+            <div class="metadata">
+        <div class="metadata-item">
+            <div class="metadata-label">Crop</div>
+            <div class="metadata-value">soybeans</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Peak NDVI</div>
+            <div class="metadata-value">0.6584 on 2023-08-12</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Total Precipitation</div>
+            <div class="metadata-value">473.5 mm</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Cumulative GDD</div>
+            <div class="metadata-value">1796.3°C</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Detected Events</div>
+            <div class="metadata-value">0 events</div>
+        </div>
+    </div>
+        </div>
+        
+        <div class="dashboard-container">
+            <img src="ia-r1-20_2023_soybeans_dashboard.png" alt="Dashboard for 2023" class="dashboard-image">
+        </div>
+        
+        <div class="observations-section">
+<h3>Observations</h3>
+<p><strong>Rain:</strong> 474 mm total, heavy-rain events (>25 mm): May 13, Jun 24, Aug 06, Sep 23, Oct 12, Oct 13.</p>
+<p><strong>Dry spells:</strong> 9 runs of 8+ days with &lt;5 mm: May 15 (14d), Jun 08 (9d), Jun 25 (17d), Jul 14 (23d), Aug 14 (11d), Aug 26 (20d), Sep 24 (9d), Oct 04 (8d), Oct 14 (9d).</p>
+<p><strong>NDVI:</strong> Peak 0.66 on Aug 12, 5 Sentinel observations.</p>
+<p><strong>Water balance:</strong> ET₀ 814 mm, ET<sub>c</sub> 874 mm. Minimum storage 0 mm (0% AWC). Water stress: 1 period(s), 2023-06-27 to 2023-10-31.</p>
+<p><strong>Temperature:</strong> Tmax 39.9°C, Tmin -6.1°C. Heat stress (Tmax &gt;35°C): Jul 26, Jul 27, Jul 28, Aug 04, Aug 19, Aug 21, Aug 22, Aug 23, Aug 24, Sep 02, Sep 03, Sep 04. Frost risk (Tmin &lt;0°C): Oct 27, Oct 28, Oct 29, Oct 30, Oct 31.</p>
+<p><strong>GDD:</strong> Field May–Oct 1850, Kossuth County annual 2051, Iowa mean annual 2127.</p>
+</div>
+        
+    </div>
+
+    <div id="year-2024" class="year-gallery" style="display: none;">
+        <div class="gallery-header">
+            <h2>ia-r1-20 - 2024 (corn)</h2>
+            <div class="metadata">
+        <div class="metadata-item">
+            <div class="metadata-label">Crop</div>
+            <div class="metadata-value">corn</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Peak NDVI</div>
+            <div class="metadata-value">0.5199 on 2024-08-31</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Total Precipitation</div>
+            <div class="metadata-value">697.9 mm</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Cumulative GDD</div>
+            <div class="metadata-value">1641.9°C</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Detected Events</div>
+            <div class="metadata-value">0 events</div>
+        </div>
+    </div>
+        </div>
+        
+        <div class="dashboard-container">
+            <img src="ia-r1-20_2024_corn_dashboard.png" alt="Dashboard for 2024" class="dashboard-image">
+        </div>
+        
+        <div class="observations-section">
+<h3>Observations</h3>
+<p><strong>Rain:</strong> 698 mm total, heavy-rain events (>25 mm): May 02, May 21, May 31, Jun 20, Jun 21, Jun 22.</p>
+<p><strong>Dry spells:</strong> 5 runs of 8+ days with &lt;5 mm: Jul 11 (20d), Aug 06 (8d), Aug 15 (14d), Aug 30 (19d), Sep 19 (41d).</p>
+<p><strong>NDVI:</strong> Peak 0.52 on Aug 31, 8 Sentinel observations.</p>
+<p><strong>Water balance:</strong> ET₀ 731 mm, ET<sub>c</sub> 613 mm. Minimum storage 79 mm (22% AWC). Water stress: 1 period(s), 2024-09-06 to 2024-10-31.</p>
+<p><strong>Temperature:</strong> Tmax 32.3°C, Tmin -1.0°C. Frost risk (Tmin &lt;0°C): Oct 16, Oct 31.</p>
+<p><strong>GDD:</strong> Field May–Oct 1696, Kossuth County annual 1998, Iowa mean annual 2146.</p>
+</div>
+        
+    </div>
+
+    <div id="year-2025" class="year-gallery" style="display: none;">
+        <div class="gallery-header">
+            <h2>ia-r1-20 - 2025 (soybeans)</h2>
+            <div class="metadata">
+        <div class="metadata-item">
+            <div class="metadata-label">Crop</div>
+            <div class="metadata-value">soybeans</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Peak NDVI</div>
+            <div class="metadata-value">0.5652 on 2025-07-14</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Total Precipitation</div>
+            <div class="metadata-value">641.8 mm</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Cumulative GDD</div>
+            <div class="metadata-value">1669.1°C</div>
+        </div>
+        <div class="metadata-item">
+            <div class="metadata-label">Detected Events</div>
+            <div class="metadata-value">0 events</div>
+        </div>
+    </div>
+        </div>
+        
+        <div class="dashboard-container">
+            <img src="ia-r1-20_2025_soybeans_dashboard.png" alt="Dashboard for 2025" class="dashboard-image">
+        </div>
+        
+        <div class="observations-section">
+<h3>Observations</h3>
+<p><strong>Rain:</strong> 642 mm total, heavy-rain events (>25 mm): May 20, Jun 03, Jun 26, Jul 05, Jul 19, Jul 23, Aug 17.</p>
+<p><strong>Dry spells:</strong> 6 runs of 8+ days with &lt;5 mm: May 02 (17d), May 21 (13d), Aug 19 (8d), Aug 28 (12d), Sep 20 (24d), Oct 15 (13d).</p>
+<p><strong>NDVI:</strong> Peak 0.57 on Jul 14, 8 Sentinel observations.</p>
+<p><strong>Water balance:</strong> ET₀ 721 mm, ET<sub>c</sub> 559 mm. Minimum storage 260 mm (72% AWC). No water stress periods.</p>
+<p><strong>Temperature:</strong> Tmax 35.3°C, Tmin -0.9°C. Heat stress (Tmax &gt;35°C): Jun 21. Frost risk (Tmin &lt;0°C): Oct 23, Oct 24, Oct 31.</p>
+<p><strong>GDD:</strong> Field May–Oct 1728, Kossuth County annual 1985, Iowa mean annual 2098.</p>
+</div>
+        
+    </div>
+
+        </div>
+        
+        <div class="footer">
+            <p><strong>Field-Season Storylines</strong> - Aligned NDVI, Weather & GDD Analysis</p>
+            <p>Generated on 2026-12-03 03:09:35</p>
+        </div>
+    </div>
+    
+    <script>
+        function showYear(year) {
+            // Hide all galleries
+            document.querySelectorAll('.year-gallery').forEach(el => {
+                el.style.display = 'none';
+            });
+            
+            // Remove active class from all buttons
+            document.querySelectorAll('.year-btn').forEach(btn => {
+                btn.classList.remove('active');
+            });
+            
+            // Show selected gallery
+            document.getElementById('year-' + year).style.display = 'block';
+            
+            // Add active class to clicked button
+            event.target.classList.add('active');
+        }
+        
+        // Initialize first year as active
+        document.querySelectorAll('.year-btn')[0].classList.add('active');
+    </script>
+</body>
+</html>
