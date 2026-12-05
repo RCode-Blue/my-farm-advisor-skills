@@ -34,7 +34,7 @@ from bootstrap_runtime import ensure_runtime_environment
 
 ensure_runtime_environment()
 
-from lib.paths import farm_boundary_path, farm_manifest_dir, farm_report_asset_path, grower_manifest_path
+from lib.paths import farm_boundary_path, farm_manifest_dir, farm_report_asset_path, grower_dir, grower_manifest_path
 from lib.runtime_paths import resolve_runtime_paths
 from reporting_bootstrap import ensure_canonical_data_tree
 
@@ -233,6 +233,11 @@ def main() -> None:
         help="Skip DEM terrain ingestion when terrain is explicitly added to a pipeline run",
     )
     parser.add_argument(
+        "--no-soil",
+        action="store_true",
+        help="Skip all soil steps and soil reports (used for Australia: no soil data source is wired into the reports)",
+    )
+    parser.add_argument(
         "--skip-field-sampling",
         action="store_true",
         help="Skip the field-sampling leg (ingest/download_fields.py): boundaries "
@@ -335,8 +340,16 @@ def main() -> None:
          ("--all-fields",), False),
         ("reporting/generate_farm_html.py", "Self-contained HTML report", (), False),
         ("reporting/generate_farm_markdown.py", "Markdown report", (), False),
+        ("reporting/generate_grower_webmap.py", "Grower interactive web map", (), False),
     ]
 
+    soil_scripts = {
+        "ingest/download_soil.py",
+        "ingest/download_soilgrids.py",
+        "reporting/generate_ssurgo_maps.py",
+        "reporting/generate_ssurgo_cards.py",
+        "reporting/generate_soil_texture_triangles.py",
+    }
     all_ok = True
     extra_env = {
         "AG_GROWER_SLUG": args.grower_slug,
@@ -362,6 +375,10 @@ def main() -> None:
             step_results=step_results,
         )
         print(f"\n[{label}]")
+        if args.no_soil and script in soil_scripts:
+            print(f"  SKIPPED (--no-soil): {script}")
+            step_results.append({"step": script, "status": "skipped", "reason": "no_soil"})
+            continue
         if skip_step:
             print(f"  SKIPPED by operator request: {script}")
             step_results.append({"step": script, "status": "skipped", "reason": "operator_request"})
@@ -400,6 +417,9 @@ def main() -> None:
             output = farm_report_asset_path(args.grower_slug, args.farm_slug, extension)
             if output.exists():
                 print(f"    {_runtime_relative(output)}")
+        webmap_output = grower_dir(args.grower_slug) / "derived" / "reports" / f"{args.grower_slug}_field_webmap.html"
+        if webmap_output.exists():
+            print(f"    {_runtime_relative(webmap_output)}")
     print("=" * 60)
     print()
 

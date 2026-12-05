@@ -460,8 +460,8 @@ stage_source() {
       --exclude='.pytest_cache' --exclude='*/.pytest_cache' \
       --exclude='.venv' --exclude='*/.venv' \
       --exclude='.cache' --exclude='*/.cache' \
-      --exclude='output' --exclude='*/output' \
-      --exclude='data' --exclude='*/data' \
+      --exclude='./output' \
+      --exclude='./data' \
       -cf - .
   ) | (
     cd "${staging_src}"

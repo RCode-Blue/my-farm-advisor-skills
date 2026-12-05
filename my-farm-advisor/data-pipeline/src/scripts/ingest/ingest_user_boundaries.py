@@ -87,6 +87,8 @@ _COUNTRY_ALIASES = {
     "UNITED STATES OF AMERICA": "US",
     "CAN": "CA",
     "CANADA": "CA",
+    "AUS": "AU",
+    "AUSTRALIA": "AU",
 }
 
 # county layer file stem -> ISO-2 (mirrors how download_geoadmin.py names layers)
@@ -326,7 +328,8 @@ def _county_echo(row: dict, layer_file: str, geoadmin_admin) -> tuple[str, str, 
             return ""
         return str(value).strip()
 
-    country = _clean("country").upper() or _country_for_layer_file(Path(layer_file))
+    raw_country = _clean("country").upper()
+    country = _COUNTRY_ALIASES.get(raw_country, raw_country) or _country_for_layer_file(Path(layer_file))
     state = (_clean("state_code") or _clean("state_name")).upper()
     if not state:
         state_fips = _clean("state_fips")

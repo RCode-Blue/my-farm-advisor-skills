@@ -29,3 +29,9 @@ Thumbs.db
 
 # Exception: pipeline reference data force-added (see src/scripts/data/) —
 # the RDM legend + ISRIC legend tables must ship in a fresh clone; scripts read them from src/.
+
+# Generated reports and EDA figures (never commit)
+examples/farm-eda-2022/
+my-farm-advisor/eda/field-season-storylines/examples/
+my-farm-advisor/data-pipeline/examples/*-field-expansion/
+my-farm-advisor/data-pipeline/growers/

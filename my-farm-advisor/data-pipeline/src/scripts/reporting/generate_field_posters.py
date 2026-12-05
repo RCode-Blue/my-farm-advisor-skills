@@ -130,6 +130,11 @@ def _utm(field_row) -> str:
     return _UTM_WEST if field_row.geometry.centroid.x < -90 else _UTM_EAST
 
 
+def _read_optional_csv(path: Path) -> pd.DataFrame:
+    """Empty frame when a table is absent (e.g. soil for farms with no soil source)."""
+    return pd.read_csv(path) if Path(path).exists() else pd.DataFrame()
+
+
 def _field_slug_lookup(inventory_path: Path = _FIELD_INVENTORY) -> dict[str, str]:
     if not inventory_path.exists():
         return {}
@@ -558,8 +563,8 @@ def main() -> None:
     )
 
     fields = gpd.read_file(_REPO / config.field_boundary_path)
-    soil_full = pd.read_csv(farm_ssurgo_full_path(_DEFAULT_GROWER, _DEFAULT_FARM))
-    soil_summary = pd.read_csv(farm_ssurgo_summary_path(_DEFAULT_GROWER, _DEFAULT_FARM))
+    soil_full = _read_optional_csv(farm_ssurgo_full_path(_DEFAULT_GROWER, _DEFAULT_FARM))
+    soil_summary = _read_optional_csv(farm_ssurgo_summary_path(_DEFAULT_GROWER, _DEFAULT_FARM))
     weather = pd.read_csv(
         farm_weather_path(_DEFAULT_GROWER, _DEFAULT_FARM), parse_dates=["date"]
     )
