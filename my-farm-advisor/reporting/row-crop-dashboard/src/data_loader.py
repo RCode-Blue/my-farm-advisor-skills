@@ -111,33 +111,107 @@ def load_weather(ctx: GrowerContext) -> Optional[dict]:
     """
     Load weather tables (precipitation, GDD, temperature).
 
+    Aggregates daily weather to growing-season sums/means per field-year (2021-2025).
     Returns:
-        Dict indexed by field_id with keys: precipitation_mm, gdd_cumulative, etc.
+        Dict indexed by field_id with:
+            {
+                "precip_mm": float (mean seasonal sum),
+                "gdd": float (mean seasonal GDD, in °F for US, °C for AU),
+                "gdd_unit": str ("°F" or "°C"),
+                "heat_days": float (mean count of T2M_MAX > 32°C),
+                "years": [2021, 2022, ...],
+                "context_uniform": bool (True if spread is <0.5% of mean),
+                "region": str (from RegionConfig)
+            }
         None if missing, with reason logged.
+
+    Note: Weather is computed at a grid cell level and may be uniform across
+    all fields in a farm. When context_uniform=True, weather did not drive
+    field-level ranking and should be shown as farm-level context only.
     """
     farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
     derived_tables = farm_path / "derived" / "tables"
 
-    # Try farm-level weather summary first
-    weather_patterns = ["*weather*.csv", "*weather_summary*.csv", "*_summary.csv"]
+    weather_patterns = ["*weather*.csv", "*weather_summary*.csv"]
     result = {}
 
     for pattern in weather_patterns:
         try:
             matches = list(derived_tables.glob(pattern))
-            if matches:
-                csv_path = matches[0]
-                try:
-                    df = pd.read_csv(csv_path)
-                    # Index by field_id if present
-                    if "field_id" in df.columns:
-                        for _, row in df.iterrows():
-                            field_id = row["field_id"]
-                            result[field_id] = row.to_dict()
-                    logger.debug(f"Loaded weather from {csv_path.name}")
-                    return result if result else None
-                except Exception as e:
-                    logger.debug(f"Could not parse {csv_path.name}: {e}")
+            if not matches:
+                continue
+            
+            csv_path = matches[0]
+            try:
+                df = pd.read_csv(csv_path, parse_dates=["date"])
+                
+                # Get region for season windows
+                from regions import get_region
+                region = get_region(ctx.farm_metadata)
+                start_month = region.season_start_month
+                end_month = region.season_end_month
+                
+                # Filter to growing season
+                df_season = df[(df.date.dt.month >= start_month) & (df.date.dt.month <= end_month)].copy()
+                if df_season.empty:
+                    logger.debug(f"No growing season data in {csv_path.name}")
+                    continue
+                
+                # Add year column
+                df_season["year"] = df_season.date.dt.year
+                
+                # Compute GDD: (Tmax + Tmin)/2 - 10°C, floor at 0
+                # Input is in °C (NASA POWER)
+                df_season["gdd_c"] = ((df_season["T2M_MAX"] + df_season["T2M_MIN"]) / 2 - 10).clip(lower=0)
+                
+                # Heat days: count where T2M_MAX > 32°C
+                df_season["heat_day"] = (df_season["T2M_MAX"] > 32).astype(int)
+                
+                # Aggregate per field-year
+                agg = df_season.groupby(["field_id", "year"]).agg(
+                    precip=("PRECTOTCORR", "sum"),
+                    gdd_c=("gdd_c", "sum"),
+                    heat_days=("heat_day", "sum"),
+                ).reset_index()
+                
+                # Average over years per field
+                field_means = agg.groupby("field_id").agg(
+                    precip_mm=("precip", "mean"),
+                    gdd_c=("gdd_c", "mean"),
+                    heat_days=("heat_days", "mean"),
+                ).reset_index()
+                
+                years_in_data = sorted(agg["year"].unique().tolist())
+                
+                # Convert GDD from °C to °F for US, keep °C for AU
+                if region.gdd_unit == "°F":
+                    field_means["gdd"] = field_means["gdd_c"] * 1.8
+                else:
+                    field_means["gdd"] = field_means["gdd_c"]
+                
+                # Check if weather is uniform across fields (spread < 0.5% of mean)
+                precip_spread = field_means["precip_mm"].std() / (field_means["precip_mm"].mean() + 1e-6)
+                gdd_spread = field_means["gdd"].std() / (field_means["gdd"].mean() + 1e-6)
+                heat_spread = field_means["heat_days"].std() / (field_means["heat_days"].mean() + 1e-6)
+                context_uniform = (precip_spread < 0.005) and (gdd_spread < 0.005) and (heat_spread < 0.005)
+                
+                # Build result dict
+                for _, row in field_means.iterrows():
+                    field_id = row["field_id"]
+                    result[field_id] = {
+                        "precip_mm": float(row["precip_mm"]),
+                        "gdd": float(row["gdd"]),
+                        "gdd_unit": region.gdd_unit,
+                        "heat_days": float(row["heat_days"]),
+                        "years": years_in_data,
+                        "context_uniform": context_uniform,
+                        "region": region.region_label,
+                    }
+                
+                logger.debug(f"Loaded weather from {csv_path.name}; context_uniform={context_uniform}")
+                return result if result else None
+            except Exception as e:
+                logger.debug(f"Could not parse {csv_path.name}: {e}")
         except Exception as e:
             logger.debug(f"Weather search failed: {e}")
 
@@ -151,9 +225,24 @@ def load_ndvi(ctx: GrowerContext) -> Optional[dict]:
     """
     Load NDVI summaries by field and season.
 
+    Prefers ndvi_card_summary.json (has mean_ndvi and peak_95 values per crop).
+    Returns per-crop NDVI stats with season counts for confidence assessment.
+
     Returns:
-        Dict indexed by field_id with NDVI stats and anomalies.
+        Dict indexed by field_id with:
+            {
+                "by_crop": {
+                    "corn": {"mean_ndvi": float, "peak_95": float, "n_years": int, "years": [...]},
+                    "soybean": {"mean_ndvi": float, ...},
+                    ...
+                },
+                "years_available": [2021, 2022, ...]
+            }
         None if missing, with reason logged.
+
+    Note: NDVI is computed from relatively few satellite scenes per crop per field.
+    Fields with <3 seasons of data for a crop should be flagged as low-confidence
+    when used in scoring or display.
     """
     result = {}
     farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
@@ -162,25 +251,73 @@ def load_ndvi(ctx: GrowerContext) -> Optional[dict]:
         field_id = field["field_id"]
         field_path = farm_path / "fields" / field_id
 
-        # Try yearly summary first
-        ndvi_yearly = field_path / "derived" / "summaries" / "ndvi_yearly_summary.json"
-        if ndvi_yearly.exists():
-            try:
-                with open(ndvi_yearly) as f:
-                    result[field_id] = json.load(f)
-                continue
-            except json.JSONDecodeError as e:
-                logger.debug(f"Could not parse {ndvi_yearly}: {e}")
-
-        # Fallback to card summary
+        # Prefer card summary (has NDVI mean values per crop)
         ndvi_card = field_path / "derived" / "summaries" / "ndvi_card_summary.json"
         if ndvi_card.exists():
             try:
                 with open(ndvi_card) as f:
-                    result[field_id] = json.load(f)
-                continue
+                    card_data = json.load(f)
+                
+                # Extract per-crop NDVI stats from cards
+                by_crop = {}
+                for crop_key in ["corn", "soybean"]:
+                    if crop_key in card_data.get("cards", {}):
+                        card = card_data["cards"][crop_key]
+                        years = card.get("years", [])
+                        by_crop[crop_key] = {
+                            "mean_ndvi": card.get("mean_ndvi"),
+                            "n_years": len(years),
+                            "years": years,
+                        }
+                        # Also add peak_95 if available
+                        peak_key = f"{crop_key}_peak_95"
+                        if peak_key in card_data.get("cards", {}):
+                            by_crop[crop_key]["peak_95"] = card_data["cards"][peak_key].get("mean_ndvi")
+                
+                # Fallback to yearly summary for crop-year mapping if card is sparse
+                years_available = set()
+                ndvi_yearly = field_path / "derived" / "summaries" / "ndvi_yearly_summary.json"
+                if ndvi_yearly.exists():
+                    try:
+                        with open(ndvi_yearly) as f:
+                            yearly_data = json.load(f)
+                            years_available = {y["year"] for y in yearly_data.get("years", [])}
+                    except json.JSONDecodeError:
+                        pass
+                
+                if by_crop:
+                    result[field_id] = {
+                        "by_crop": by_crop,
+                        "years_available": sorted(list(years_available)) if years_available else [],
+                    }
+                    continue
             except json.JSONDecodeError as e:
                 logger.debug(f"Could not parse {ndvi_card}: {e}")
+
+        # Fallback to yearly summary (metadata only, no values)
+        ndvi_yearly = field_path / "derived" / "summaries" / "ndvi_yearly_summary.json"
+        if ndvi_yearly.exists():
+            try:
+                with open(ndvi_yearly) as f:
+                    yearly_data = json.load(f)
+                    years = yearly_data.get("years", [])
+                    by_crop = {}
+                    for year_obj in years:
+                        crop_name = year_obj.get("crop_name", "Unknown")
+                        # Group by crop name
+                        if crop_name not in by_crop:
+                            by_crop[crop_name.lower()] = {"n_years": 0, "years": []}
+                        by_crop[crop_name.lower()]["n_years"] += 1
+                        by_crop[crop_name.lower()]["years"].append(year_obj["year"])
+                    
+                    if by_crop:
+                        result[field_id] = {
+                            "by_crop": by_crop,
+                            "years_available": [y["year"] for y in years],
+                        }
+                        continue
+            except json.JSONDecodeError as e:
+                logger.debug(f"Could not parse {ndvi_yearly}: {e}")
 
     if not result:
         logger.warning(f"NDVI data not found for {ctx.grower_slug}/{ctx.farm_slug}")
@@ -268,39 +405,128 @@ def load_rotation(ctx: GrowerContext) -> Optional[dict]:
     """
     Load CDL rotation history and outlook.
 
+    Prefers the full 2021-2025 composition table; falls back to individual year files.
     Returns:
-        Dict indexed by field_id with rotation_sequence, predicted_next_crop, etc.
+        Dict indexed by field_id with:
+            {
+                "rotation_sequence": [crop_name, ...] by year 2021-2025,
+                "years": [2021, 2022, ...],
+                "corn_years": int (count of Corn years),
+                "soybean_years": int (count of Soybean years),
+                "distinct_crops": int (count of unique crops),
+                "alternation_rate": float (0-1; fraction of adjacent years where crop changes),
+                "crop_diversity": float (1 / distinct_crops)
+            }
         None if missing, with reason logged.
+
+    Note: Rotation diversity does not indicate good or bad management. Continuous
+    corn and strict corn/soybean rotation are both legitimate systems. This metric
+    simply quantifies how often the dominant crop changes year-to-year.
     """
     result = {}
     farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
     derived_tables = farm_path / "derived" / "tables"
 
-    # Try farm-level rotation/CDL summary
-    rotation_patterns = ["*cdl*.csv", "*rotation*.csv", "*crop*.csv"]
-
-    for pattern in rotation_patterns:
+    # Try full composition first (best, 2021-2025)
+    full_patterns = [
+        f"{ctx.farm_slug}_cdl_2021_2025_full_composition.csv",
+        f"{ctx.farm_slug}_cdl_full_composition.csv",
+        "*cdl*full*composition*.csv",
+    ]
+    
+    df_rotation = None
+    for pattern in full_patterns:
         try:
-            matches = list(derived_tables.glob(pattern))
-            if matches:
-                csv_path = matches[0]
-                try:
-                    df = pd.read_csv(csv_path)
-                    if "field_id" in df.columns:
-                        for _, row in df.iterrows():
-                            field_id = row["field_id"]
-                            result[field_id] = row.to_dict()
-                    logger.debug(f"Loaded rotation from {csv_path.name}")
-                    return result if result else None
-                except Exception as e:
-                    logger.debug(f"Could not parse {csv_path.name}: {e}")
+            if pattern.startswith(ctx.farm_slug):
+                csv_path = derived_tables / pattern
+                if csv_path.exists():
+                    try:
+                        df_rotation = pd.read_csv(csv_path)
+                        logger.debug(f"Loaded rotation from {pattern}")
+                        break
+                    except Exception as e:
+                        logger.debug(f"Could not parse {pattern}: {e}")
+            else:
+                matches = list(derived_tables.glob(pattern))
+                if matches:
+                    try:
+                        df_rotation = pd.read_csv(matches[0])
+                        logger.debug(f"Loaded rotation from {matches[0].name}")
+                        break
+                    except Exception as e:
+                        logger.debug(f"Could not parse {matches[0].name}: {e}")
         except Exception as e:
-            logger.debug(f"Rotation search failed: {e}")
+            logger.debug(f"Rotation search (full) failed: {e}")
+    
+    # Fallback to individual year files if no full composition
+    if df_rotation is None:
+        try:
+            dfs = []
+            for year in range(2021, 2026):
+                year_pattern = f"{ctx.farm_slug}_{year}_cdl.csv"
+                csv_path = derived_tables / year_pattern
+                if csv_path.exists():
+                    try:
+                        df = pd.read_csv(csv_path)
+                        dfs.append(df)
+                    except Exception as e:
+                        logger.debug(f"Could not parse {year_pattern}: {e}")
+            if dfs:
+                df_rotation = pd.concat(dfs, ignore_index=True)
+                logger.debug(f"Loaded rotation from {len(dfs)} individual year files")
+        except Exception as e:
+            logger.debug(f"Rotation search (yearly) failed: {e}")
+    
+    if df_rotation is None or df_rotation.empty:
+        logger.warning(f"Rotation data not found for {ctx.grower_slug}/{ctx.farm_slug}")
+        return None
+    
+    # Pivot: for each field-year, take dominant crop (highest pct)
+    if "field_id" not in df_rotation.columns or "year" not in df_rotation.columns:
+        logger.warning(f"Rotation table missing field_id or year column")
+        return None
+    
+    # Sort by pct descending and take first per field-year (dominant)
+    if "pct" in df_rotation.columns:
+        df_rotation = df_rotation.sort_values(["field_id", "year", "pct"], ascending=[True, True, False])
+    
+    # Group by field-year, take first (dominant)
+    df_dominant = df_rotation.groupby(["field_id", "year"]).first().reset_index()
+    
+    # Pivot to get sequence per field
+    for field_id in df_dominant["field_id"].unique():
+        df_field = df_dominant[df_dominant["field_id"] == field_id].sort_values("year")
+        
+        years = sorted(df_field["year"].unique().tolist())
+        crops = df_field["crop_name"].tolist()
+        
+        # Count distinct crops and years
+        distinct_crops = len(set(crops))
+        corn_years = sum(1 for c in crops if c and "corn" in c.lower())
+        soybean_years = sum(1 for c in crops if c and "soybean" in c.lower())
+        
+        # Alternation rate: fraction of adjacent year pairs where crop changes
+        alternations = 0
+        for i in range(len(crops) - 1):
+            if crops[i] != crops[i + 1]:
+                alternations += 1
+        alternation_rate = alternations / max(len(crops) - 1, 1) if len(crops) > 1 else 0.0
+        
+        result[field_id] = {
+            "rotation_sequence": crops,
+            "years": years,
+            "corn_years": int(corn_years),
+            "soybean_years": int(soybean_years),
+            "distinct_crops": int(distinct_crops),
+            "alternation_rate": float(alternation_rate),
+            "crop_diversity": 1.0 / max(distinct_crops, 1),
+        }
+    
+    if not result:
+        logger.warning(f"Rotation data could not be parsed for {ctx.grower_slug}/{ctx.farm_slug}")
+        return None
 
-    logger.warning(
-        f"Rotation data not found for {ctx.grower_slug}/{ctx.farm_slug}"
-    )
-    return None
+    return result
 
 
 def load_geojson(ctx: GrowerContext) -> Optional[dict]:

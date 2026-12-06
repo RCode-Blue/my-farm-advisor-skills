@@ -42,10 +42,16 @@ grower/farms/<farm>/fields/<field>/
 - `data_loader.py`: implement load_grower_context, load_weather, load_ndvi, load_soil, load_rotation, load_geojson
 - Handle missing tables gracefully (None + log reason, never download)
 
-### Phase 3: Scoring
+### Phase 3: Scoring (DONE)
 - `scores.py`: Soil Health Score (OM + CEC + AWC + drainage + pH + erosion → 0–100)
-- `scores.py`: Field Risk Index (NDVI anomaly + weather + poor drainage + erosion + rotation irregularity → 0–100)
-- Both within-grower relative, not cross-grower or absolute
+  - Weights: OM 30%, AWC 20%, CEC 15%, drainage 15%, pH 10%, erosion 10%
+  - Within-grower percentile normalization; zero-variance fields → 0.5 neutral
+  - Raw component values included for transparency
+- `scores.py`: Field Risk Index (NDVI crop-aware gap + drainage + erosion + rotation diversity → 0–100)
+  - Weights: NDVI mean 35%, NDVI peak 15%, drainage 20%, erosion 15%, rotation diversity 15%
+  - Within-grower percentile normalization; weather is context-only (marked with `context_uniform` flag)
+  - Includes confidence flags: `ndvi_confidence` = "low" if <3 seasons per crop, else "adequate"
+  - Rotation diversity component: `1.0 - alternation_rate`; not a verdict on continuous corn (explicitly documented)
 
 ### Phase 4: Figures
 - `figures.py`: NDVI variability (exploratory #1)
