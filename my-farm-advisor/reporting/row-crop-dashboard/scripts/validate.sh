@@ -15,8 +15,8 @@ echo "Checking Python syntax..."
 python3 -m py_compile "${SKILL_ROOT}/src"/*.py && echo "✓ All Python files compile" || exit 1
 
 echo ""
-echo "=== Phase 3: Scoring Module ==="
-echo "Testing data loading and scoring on all demo growers..."
+echo "=== Phase 3+4: Scoring & Figures ==="
+echo "Testing data loading, scoring, and figure generation on all demo growers..."
 
 cd "${REPO_ROOT}"
 source /home/coder/my-farm-advisor-runtime/data-pipeline/.venv/bin/activate
@@ -25,25 +25,38 @@ python3 << 'PYTEST'
 import sys
 from pathlib import Path
 
-# Add skill to path
-skill_path = Path.cwd() / 'my-farm-advisor/reporting/row-crop-dashboard/src'
-sys.path.insert(0, str(skill_path))
+sys.path.insert(0, 'my-farm-advisor/reporting/row-crop-dashboard/src')
 
-from data_loader import load_grower_context, load_weather, load_ndvi, load_soil, load_rotation
+from data_loader import (
+    load_grower_context, load_weather, load_ndvi, load_soil, load_rotation,
+    load_field_boundaries, load_soil_texture
+)
 from scores import compute_soil_health, compute_risk_index
+from figures import (
+    fig_ndvi_variability, fig_climate_context, fig_field_map, fig_soil_comparison,
+    _ndvi_year_matrix
+)
 
 data_root = Path('/home/coder/my-farm-advisor-runtime/data-pipeline')
 test_growers = ['ia-grower', 'il-grower', 'ne-grower']
 
-print("Testing all growers:")
+print("Testing all growers:\n")
 for grower in test_growers:
+    print(f"{'='*60}")
+    print(f"{grower.upper()}")
+    print(f"{'='*60}")
+    
     ctx = load_grower_context(grower, data_root)
     
+    # Load all data
     weather = load_weather(ctx)
     ndvi = load_ndvi(ctx)
     soil = load_soil(ctx)
     rotation = load_rotation(ctx)
+    boundaries = load_field_boundaries(ctx)
+    texture = load_soil_texture(ctx)
     
+    # Compute scores
     soil_scores = compute_soil_health(ctx.fields, soil)
     risk_scores = compute_risk_index(ctx.fields, weather, ndvi, soil, rotation)
     
@@ -67,7 +80,60 @@ for grower in test_growers:
         print(f"✗ {grower}: risk scores out of range [{risk_min:.1f}, {risk_max:.1f}]")
         sys.exit(1)
     
-    print(f"✓ {grower}: {len(soil_scores)} fields scored (soil: [{soil_min:.1f}, {soil_max:.1f}], risk: [{risk_min:.1f}, {risk_max:.1f}])")
+    print(f"✓ Scores: soil [{soil_min:.1f}, {soil_max:.1f}], risk [{risk_min:.1f}, {risk_max:.1f}]")
+    
+    # Build figures
+    from regions import get_region
+    region = get_region(ctx.farm_metadata)
+    
+    ndvi_matrix = _ndvi_year_matrix(ctx, ndvi)
+    
+    figs = []
+    fig1 = fig_ndvi_variability(ctx.fields, ndvi, ndvi_matrix, region)
+    if fig1:
+        figs.append(("NDVI Variability", fig1))
+        json_str = fig1.to_json()
+        if 'http' in json_str.lower() or 'tile' in json_str.lower():
+            print(f"✗ NDVI figure contains URLs")
+            sys.exit(1)
+        print(f"✓ Fig 1 (NDVI): {len(json_str)//1024} KB")
+    else:
+        print(f"⚠ Fig 1 (NDVI): skipped (no data)")
+    
+    fig2 = fig_climate_context(ctx.fields, weather, region)
+    if fig2:
+        figs.append(("Climate Context", fig2))
+        json_str = fig2.to_json()
+        if 'http' in json_str.lower() or 'tile' in json_str.lower():
+            print(f"✗ Climate figure contains URLs")
+            sys.exit(1)
+        print(f"✓ Fig 2 (Climate): {len(json_str)//1024} KB")
+    else:
+        print(f"⚠ Fig 2 (Climate): skipped (no data)")
+    
+    fig3 = fig_field_map(ctx.fields, boundaries, soil_scores, risk_scores, region)
+    if fig3:
+        figs.append(("Field Map", fig3))
+        json_str = fig3.to_json()
+        if 'tile' in json_str.lower() or 'token' in json_str.lower():
+            print(f"✗ Map figure contains tile URLs or tokens")
+            sys.exit(1)
+        print(f"✓ Fig 3 (Map): {len(json_str)//1024} KB (GeoJSON inline, no tiles)")
+    else:
+        print(f"⚠ Fig 3 (Map): skipped (no boundaries)")
+    
+    fig4 = fig_soil_comparison(ctx.fields, soil_scores, texture, region)
+    if fig4:
+        figs.append(("Soil Comparison", fig4))
+        json_str = fig4.to_json()
+        if 'http' in json_str.lower():
+            print(f"✗ Soil figure contains URLs")
+            sys.exit(1)
+        print(f"✓ Fig 4 (Soil): {len(json_str)//1024} KB (with texture triangle)")
+    else:
+        print(f"⚠ Fig 4 (Soil): skipped (no data)")
+    
+    print(f"✓ {grower}: {len(figs)} figures generated\n")
 
 print("\n✓ All validation checks passed")
 PYTEST

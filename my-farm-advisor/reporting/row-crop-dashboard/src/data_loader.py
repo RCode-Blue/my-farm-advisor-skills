@@ -120,6 +120,10 @@ def load_weather(ctx: GrowerContext) -> Optional[dict]:
                 "gdd_unit": str ("°F" or "°C"),
                 "heat_days": float (mean count of T2M_MAX > 32°C),
                 "years": [2021, 2022, ...],
+                "by_year": [
+                    {"year": 2021, "precip_mm": X, "gdd": Y, "heat_days": Z},
+                    ...
+                ],
                 "context_uniform": bool (True if spread is <0.5% of mean),
                 "region": str (from RegionConfig)
             }
@@ -186,8 +190,10 @@ def load_weather(ctx: GrowerContext) -> Optional[dict]:
                 # Convert GDD from °C to °F for US, keep °C for AU
                 if region.gdd_unit == "°F":
                     field_means["gdd"] = field_means["gdd_c"] * 1.8
+                    agg["gdd"] = agg["gdd_c"] * 1.8
                 else:
                     field_means["gdd"] = field_means["gdd_c"]
+                    agg["gdd"] = agg["gdd_c"]
                 
                 # Check if weather is uniform across fields (spread < 0.5% of mean)
                 precip_spread = field_means["precip_mm"].std() / (field_means["precip_mm"].mean() + 1e-6)
@@ -195,15 +201,27 @@ def load_weather(ctx: GrowerContext) -> Optional[dict]:
                 heat_spread = field_means["heat_days"].std() / (field_means["heat_days"].mean() + 1e-6)
                 context_uniform = (precip_spread < 0.005) and (gdd_spread < 0.005) and (heat_spread < 0.005)
                 
-                # Build result dict
+                # Build result dict with by_year series
                 for _, row in field_means.iterrows():
                     field_id = row["field_id"]
+                    # Get year-by-year for this field
+                    by_year = []
+                    field_agg = agg[agg["field_id"] == field_id].sort_values("year")
+                    for _, year_row in field_agg.iterrows():
+                        by_year.append({
+                            "year": int(year_row["year"]),
+                            "precip_mm": float(year_row["precip"]),
+                            "gdd": float(year_row["gdd"]),
+                            "heat_days": int(year_row["heat_days"]),
+                        })
+                    
                     result[field_id] = {
                         "precip_mm": float(row["precip_mm"]),
                         "gdd": float(row["gdd"]),
                         "gdd_unit": region.gdd_unit,
                         "heat_days": float(row["heat_days"]),
                         "years": years_in_data,
+                        "by_year": by_year,
                         "context_uniform": context_uniform,
                         "region": region.region_label,
                     }
@@ -570,3 +588,89 @@ def load_geojson(ctx: GrowerContext) -> Optional[dict]:
         return None
 
     return result
+
+
+def load_field_boundaries(ctx: GrowerContext) -> Optional[dict]:
+    """
+    Load field boundary GeoJSON only (not soil types).
+
+    Returns:
+        Dict indexed by field_id with GeoJSON FeatureCollections (boundaries).
+        None if missing, with reason logged.
+    """
+    result = {}
+    farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
+
+    for field in ctx.fields:
+        field_id = field["field_id"]
+        field_path = farm_path / "fields" / field_id
+
+        # Try named boundary files
+        for boundary_name in ["boundary/field_boundary.geojson", "boundaries.geojson", "geom.geojson", "field.geojson"]:
+            boundary_path = field_path / boundary_name
+            if boundary_path.exists():
+                try:
+                    with open(boundary_path) as f:
+                        geojson = json.load(f)
+                        result[field_id] = geojson
+                    logger.debug(f"Loaded boundary for {field_id}")
+                    break
+                except json.JSONDecodeError as e:
+                    logger.debug(f"Could not parse {boundary_path}: {e}")
+
+    if not result:
+        logger.warning(f"Field boundaries not found for {ctx.grower_slug}/{ctx.farm_slug}")
+        return None
+
+    return result
+
+
+def load_soil_texture(ctx: GrowerContext) -> Optional[pd.DataFrame]:
+    """
+    Load soil texture data (sand, silt, clay) for all fields.
+
+    Returns:
+        DataFrame with field_id, clay, sand, silt, compname, comppct.
+        None if missing, with reason logged.
+    """
+    farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
+    derived_tables = farm_path / "derived" / "tables"
+
+    # Try farm-level full SSURGO first
+    full_patterns = [
+        f"{ctx.farm_slug}_full_ssurgo.csv",
+        "*.full_ssurgo.csv",
+    ]
+
+    for pattern in full_patterns:
+        try:
+            if pattern.startswith(ctx.farm_slug):
+                csv_path = derived_tables / pattern
+                if csv_path.exists():
+                    try:
+                        df = pd.read_csv(csv_path)
+                        if "claytotal_r" in df.columns and "sandtotal_r" in df.columns:
+                            # Compute silt
+                            df["silt"] = (100 - df["claytotal_r"] - df["sandtotal_r"]).clip(lower=0)
+                            df = df.rename(columns={"claytotal_r": "clay", "sandtotal_r": "sand"})
+                            logger.debug(f"Loaded soil texture from {pattern}")
+                            return df[["field_id", "clay", "sand", "silt", "compname", "comppct_r"]]
+                    except Exception as e:
+                        logger.debug(f"Could not parse {pattern}: {e}")
+            else:
+                matches = list(derived_tables.glob(pattern))
+                if matches:
+                    try:
+                        df = pd.read_csv(matches[0])
+                        if "claytotal_r" in df.columns and "sandtotal_r" in df.columns:
+                            df["silt"] = (100 - df["claytotal_r"] - df["sandtotal_r"]).clip(lower=0)
+                            df = df.rename(columns={"claytotal_r": "clay", "sandtotal_r": "sand"})
+                            logger.debug(f"Loaded soil texture from {matches[0].name}")
+                            return df[["field_id", "clay", "sand", "silt", "compname", "comppct_r"]]
+                    except Exception as e:
+                        logger.debug(f"Could not parse {matches[0].name}: {e}")
+        except Exception as e:
+            logger.debug(f"Soil texture search failed: {e}")
+
+    logger.warning(f"Soil texture data not found for {ctx.grower_slug}/{ctx.farm_slug}")
+    return None
