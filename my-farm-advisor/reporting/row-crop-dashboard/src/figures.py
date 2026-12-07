@@ -339,36 +339,45 @@ def fig_field_map(
 
     merged_geojson = {"type": "FeatureCollection", "features": features}
 
-    # Create figure with Risk Index initially
+    field_ids = [f["properties"]["field_id"] for f in features]
+    risk_vals = [f["properties"]["risk_score"] for f in features]
+    risk_ranks = [f["properties"]["risk_rank"] for f in features]
+    soil_vals = [f["properties"]["soil_health_score"] for f in features]
+    soil_ranks = [f["properties"]["soil_health_rank"] for f in features]
+
+    # Create figure with Risk Index initially.
+    # Uses go.Choropleth (native geo) so no map tiles / network are required.
     fig = go.Figure()
 
-    # Add Risk Index choropleth
     fig.add_trace(
-        go.Choroplethmap(
+        go.Choropleth(
             geojson=merged_geojson,
-            locations=[f["properties"]["field_id"] for f in features],
-            z=[f["properties"]["risk_score"] for f in features],
+            featureidkey="properties.field_id",
+            locations=field_ids,
+            z=risk_vals,
+            customdata=[[r] for r in risk_ranks],
             colorscale="Reds",
             zmin=0, zmax=100,
             marker_line_width=2,
             colorbar=dict(title="Risk Score", tickvals=[0, 25, 50, 75, 100]),
-            hovertemplate="<b>%{properties[field_id]}</b><br>Risk: %{z:.1f} (rank %{properties[risk_rank]}) <extra></extra>",
+            hovertemplate="<b>%{location}</b><br>Risk: %{z:.1f} (rank %{customdata[0]}) <extra></extra>",
             name="Risk Index",
             visible=True,
         )
     )
 
-    # Add Soil Health Score choropleth (initially hidden)
     fig.add_trace(
-        go.Choroplethmap(
+        go.Choropleth(
             geojson=merged_geojson,
-            locations=[f["properties"]["field_id"] for f in features],
-            z=[f["properties"]["soil_health_score"] for f in features],
+            featureidkey="properties.field_id",
+            locations=field_ids,
+            z=soil_vals,
+            customdata=[[r] for r in soil_ranks],
             colorscale="Greens",
             zmin=0, zmax=100,
             marker_line_width=2,
             colorbar=dict(title="Soil Score", tickvals=[0, 25, 50, 75, 100]),
-            hovertemplate="<b>%{properties[field_id]}</b><br>Soil: %{z:.1f} (rank %{properties[soil_health_rank]}) <extra></extra>",
+            hovertemplate="<b>%{location}</b><br>Soil: %{z:.1f} (rank %{customdata[0]}) <extra></extra>",
             name="Soil Health",
             visible=False,
         )
@@ -391,25 +400,31 @@ def fig_field_map(
 
     fig.update_layout(
         title="Field Risk Index (higher = needs attention)",
-        map=dict(style="open-street-map", center=dict(lat=0, lon=0), zoom=10),
+        geo=dict(
+            fitbounds="locations",
+            showland=True,
+            landcolor="#f2f2f2",
+            showcountries=False,
+            showcoastlines=False,
+            showframe=False,
+            bgcolor="white",
+        ),
         height=600,
+        margin=dict(l=0, r=0, t=40, b=0),
     )
-
-    # Fit bounds
-    if features:
-        fig.update_geos(fitbounds="geojson")
 
     return fig
 
 
 def fig_soil_comparison(
-    fields: list, soil_scores: pd.DataFrame, texture_points: Optional[pd.DataFrame], region_config
+    fields: list, soil_scores: pd.DataFrame
 ) -> Optional[go.Figure]:
     """
-    Field Soil Comparison: stacked contribution bars + texture triangle.
+    Field Soil Comparison: stacked contribution bars.
 
-    Left: horizontal stacked bars (OM/AWC/CEC/drainage/pH/erosion), sorted by score.
-    Right: ternary triangle showing field texture positions (clay/sand/silt).
+    Horizontal stacked bars show each field's soil-health points from organic
+    matter, AWC, CEC, drainage, pH, and erosion. Texture now lives in its own
+    dedicated triangle card (see :func:`fig_texture_triangle`).
 
     Returns:
         Plotly Figure or None if soil data missing
@@ -418,19 +433,8 @@ def fig_soil_comparison(
         logger.warning("No soil scores for fig_soil_comparison")
         return None
 
-    # Sort by soil health score
     soil_sorted = soil_scores.sort_values("soil_health_score", ascending=True).copy()
 
-    # Create subplots: xy (left) + ternary (right)
-    fig = make_subplots(
-        rows=1, cols=2,
-        specs=[[{"type": "xy"}, {"type": "ternary"}]],
-        column_widths=[1.5, 1],
-        horizontal_spacing=0.15
-    )
-
-    # Left: stacked contribution bars
-    # Compute contribution points per component
     components = [
         ("OM", "pct_om_pct", 0.30),
         ("AWC", "pct_aws_cm", 0.20),
@@ -439,13 +443,12 @@ def fig_soil_comparison(
         ("pH", "pct_ph_suitability", 0.10),
         ("Ero", "pct_erosion_score", 0.10),
     ]
-
-    # Build bar chart
     colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"]
 
-    for idx, (name, col, weight) in enumerate(components):
+    for name, col, weight in components:
         soil_sorted[f"{name}_pts"] = soil_sorted[col] * weight * 100
 
+    fig = go.Figure()
     for idx, (name, col, weight) in enumerate(components):
         fig.add_trace(
             go.Bar(
@@ -455,66 +458,281 @@ def fig_soil_comparison(
                 marker=dict(color=colors[idx]),
                 orientation="h",
                 hovertemplate="%{y}<br>" + name + ": %{x:.1f} pts<extra></extra>",
-            ),
-            row=1, col=1
-        )
-
-    # Update left plot layout
-    fig.update_xaxes(title_text="Contribution to Score (points)", row=1, col=1)
-    fig.update_yaxes(title_text="Field", row=1, col=1)
-
-    # Right: texture triangle (ternary)
-    if texture_points is not None and not texture_points.empty:
-        # Per-horizon points (all points)
-        fig.add_trace(
-            go.Scatterternary(
-                a=texture_points["clay"],
-                b=texture_points["sand"],
-                c=texture_points["silt"],
-                mode="markers",
-                marker=dict(size=4, color="lightgray", opacity=0.4),
-                name="Horizons",
-                hovertemplate="Clay: %{a:.1f}% Sand: %{b:.1f}% Silt: %{c:.1f}%<extra></extra>",
-            ),
-            row=1, col=2
-        )
-
-        # Field-average points (larger, labeled)
-        for field_id in soil_sorted["field_id"]:
-            field_texture = texture_points[texture_points["field_id"] == field_id]
-            if not field_texture.empty:
-                clay_avg = field_texture["clay"].mean()
-                sand_avg = field_texture["sand"].mean()
-                silt_avg = field_texture["silt"].mean()
-
-                fig.add_trace(
-                    go.Scatterternary(
-                        a=[clay_avg],
-                        b=[sand_avg],
-                        c=[silt_avg],
-                        mode="markers+text",
-                        marker=dict(size=12, color="darkblue"),
-                        text=[field_id],
-                        textposition="top center",
-                        name=field_id,
-                        hovertemplate=f"<b>{field_id}</b><br>Clay: %{{a:.1f}}% Sand: %{{b:.1f}}% Silt: %{{c:.1f}}%<extra></extra>",
-                        showlegend=False,
-                    ),
-                    row=1, col=2
-                )
-
-        # Update ternary axes
-        fig.update_ternaries(
-            aaxis=dict(title="Clay %"),
-            baxis=dict(title="Sand %"),
-            caxis=dict(title="Silt %"),
+            )
         )
 
     fig.update_layout(
-        title="Soil Health Components & Texture",
-        height=550,
-        showlegend=True,
-        legend=dict(x=0.5, y=-0.1, orientation="h"),
+        title="Soil Health Component Contributions",
+        barmode="stack",
+        height=460,
+        xaxis_title="Contribution to Score (points)",
+        yaxis_title="Field",
+        legend=dict(x=0.5, y=-0.18, orientation="h"),
+        margin=dict(t=70, b=90),
+    )
+    return fig
+
+
+def _visible_texture_average(sub: pd.DataFrame) -> dict:
+    """Thickness/component weighted average composition for one field."""
+    if "comppct_r" in sub.columns and sub["comppct_r"].notna().any():
+        weights = sub["comppct_r"].fillna(sub["comppct_r"].mean())
+        wsum = weights.sum()
+    else:
+        weights, wsum = None, 0.0
+
+    if weights is not None and wsum > 0:
+        clay = float((sub["clay"] * weights).sum() / wsum)
+        sand = float((sub["sand"] * weights).sum() / wsum)
+        silt = float((sub["silt"] * weights).sum() / wsum)
+    else:
+        clay = float(sub["clay"].mean())
+        sand = float(sub["sand"].mean())
+        silt = float(sub["silt"].mean())
+
+    total = clay + sand + silt
+    if total > 0:
+        clay, sand, silt = clay / total * 100, sand / total * 100, silt / total * 100
+    return {"clay": clay, "sand": sand, "silt": silt}
+
+
+def fig_texture_triangle(
+    soil_scores: Optional[pd.DataFrame],
+    texture_points: Optional[pd.DataFrame],
+) -> Optional[go.Figure]:
+    """
+    USDA soil texture triangle with 12 pastel class polygons.
+
+    Shows every field's weighted-average texture position. A figure dropdown
+    switches to an individual field to reveal its horizon cloud.
+
+    Returns:
+        Plotly Figure or None if texture data missing
+    """
+    from texture import (
+        LABEL_ANCHORS,
+        USDA_POLYGONS,
+        iter_polygon_xy,
+        ternary_to_xy,
     )
 
+    if texture_points is None or texture_points.empty:
+        logger.warning("No texture points for fig_texture_triangle")
+        return None
+
+    palette = [
+        "#e6194B", "#3cb44b", "#4363d8", "#f58231", "#911eb4",
+        "#42d4f4", "#f032e6", "#9A6324", "#469990", "#808000",
+        "#000075", "#800000",
+    ]
+
+    fig = go.Figure()
+    polygon_lookup = {name: verts for name, verts in iter_polygon_xy()}
+
+    # --- Pastel class polygons -------------------------------------------------
+    for key, spec in USDA_POLYGONS.items():
+        verts = polygon_lookup[spec["name"]]
+        xs = [p[0] for p in verts] + [verts[0][0]]
+        ys = [p[1] for p in verts] + [verts[0][1]]
+        fig.add_trace(
+            go.Scatter(
+                x=xs,
+                y=ys,
+                mode="lines",
+                fill="toself",
+                fillcolor=spec["color"],
+                line=dict(color="#9a9a9a", width=0.8),
+                hoverinfo="skip",
+                showlegend=False,
+            )
+        )
+
+    # --- Triangle outline ------------------------------------------------------
+    outline = [ternary_to_xy(0, 0), ternary_to_xy(100, 0),
+               ternary_to_xy(0, 100), ternary_to_xy(0, 0)]
+    fig.add_trace(
+        go.Scatter(
+            x=[p[0] for p in outline],
+            y=[p[1] for p in outline],
+            mode="lines",
+            line=dict(color="#333333", width=1.4),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+
+    # --- Gridlines every 20% ---------------------------------------------------
+    for value in (20, 40, 60, 80):
+        segments = [
+            # constant clay
+            (ternary_to_xy(value, 0), ternary_to_xy(value, 100 - value)),
+            # constant silt
+            (ternary_to_xy(0, value), ternary_to_xy(100 - value, value)),
+            # constant sand (clay + silt = 100 - value)
+            (ternary_to_xy(0, 100 - value), ternary_to_xy(100 - value, 0)),
+        ]
+        for start, end in segments:
+            fig.add_trace(
+                go.Scatter(
+                    x=[start[0], end[0]],
+                    y=[start[1], end[1]],
+                    mode="lines",
+                    line=dict(color="rgba(0,0,0,0.14)", width=0.6),
+                    hoverinfo="skip",
+                    showlegend=False,
+                )
+            )
+
+    # --- Class labels ----------------------------------------------------------
+    label_x, label_y, label_text = [], [], []
+    for key, spec in USDA_POLYGONS.items():
+        clay, silt = LABEL_ANCHORS[key]
+        x, y = ternary_to_xy(clay, silt)
+        label_x.append(x)
+        label_y.append(y)
+        label_text.append(spec["name"])
+    fig.add_trace(
+        go.Scatter(
+            x=label_x,
+            y=label_y,
+            mode="text",
+            text=label_text,
+            textfont=dict(size=9, color="#444444"),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+
+    # --- Axis labels -----------------------------------------------------------
+    fig.add_trace(
+        go.Scatter(
+            x=[0.5, 0.10, 0.90],
+            y=[0.905, -0.085, -0.085],
+            mode="text",
+            text=["Clay %", "Sand %", "Silt %"],
+            textfont=dict(size=11, color="#2c5aa0"),
+            hoverinfo="skip",
+            showlegend=False,
+            cliponaxis=False,
+        )
+    )
+
+    static_count = len(fig.data)
+
+    # --- Field averages + per-field horizon clouds -----------------------------
+    field_order = []
+    if soil_scores is not None and not soil_scores.empty:
+        field_order = list(soil_scores["field_id"])
+    else:
+        field_order = sorted(texture_points["field_id"].dropna().unique().tolist())
+
+    for i, field_id in enumerate(field_order):
+        color = palette[i % len(palette)]
+        sub = texture_points[texture_points["field_id"] == field_id]
+        if sub.empty:
+            fig.add_trace(go.Scatter(x=[], y=[], mode="markers", showlegend=False))
+            fig.add_trace(go.Scatter(x=[], y=[], mode="markers", showlegend=False))
+            continue
+
+        # Horizon cloud, hidden until this field is selected.
+        hx, hy = [], []
+        for clay, silt in zip(sub["clay"], sub["silt"]):
+            x, y = ternary_to_xy(clay, silt)
+            hx.append(x)
+            hy.append(y)
+        fig.add_trace(
+            go.Scatter(
+                x=hx,
+                y=hy,
+                mode="markers",
+                marker=dict(size=6, color=color, opacity=0.55),
+                name=f"{field_id} horizons",
+                visible=False,
+                showlegend=False,
+                hovertemplate=(
+                    f"<b>{field_id}</b><br>Clay: %{{customdata[0]:.0f}}%"
+                    "  Silt: %{customdata[1]:.0f}%  Sand: %{customdata[2]:.0f}%"
+                    "<extra></extra>"
+                ),
+                customdata=list(zip(sub["clay"], sub["silt"], sub["sand"])),
+            )
+        )
+
+        avg = _visible_texture_average(sub)
+        fig.add_trace(
+            go.Scatter(
+                x=[ternary_to_xy(avg["clay"], avg["silt"])[0]],
+                y=[ternary_to_xy(avg["clay"], avg["silt"])[1]],
+                mode="markers+text",
+                marker=dict(
+                    size=13,
+                    color=color,
+                    line=dict(color="#ffffff", width=1.6),
+                ),
+                text=[field_id],
+                textposition="top center",
+                textfont=dict(size=9),
+                name=field_id,
+                showlegend=False,
+                hovertemplate=(
+                    f"<b>{field_id}</b><br>Clay: {avg['clay']:.1f}%"
+                    f"  Silt: {avg['silt']:.1f}%  Sand: {avg['sand']:.1f}%"
+                    "<extra></extra>"
+                ),
+            )
+        )
+
+    # --- Dropdown --------------------------------------------------------------
+    buttons = []
+    all_visible = [True] * static_count
+    for _ in field_order:
+        all_visible += [False, True]
+    buttons.append(
+        dict(
+            label="All fields (averages)",
+            method="update",
+            args=[{"visible": all_visible}],
+        )
+    )
+    for i, field_id in enumerate(field_order):
+        visible = [True] * static_count
+        for j in range(len(field_order)):
+            visible += [j == i, True]
+        buttons.append(
+            dict(
+                label=field_id,
+                method="update",
+                args=[{"visible": visible}],
+            )
+        )
+
+    fig.update_layout(
+        title="USDA Soil Texture Triangle (field averages)",
+        height=560,
+        margin=dict(t=90, l=10, r=10, b=30),
+        xaxis=dict(visible=False, range=[-0.1, 1.1], fixedrange=True),
+        yaxis=dict(
+            visible=False,
+            range=[-0.14, 0.94],
+            scaleanchor="x",
+            scaleratio=1,
+            fixedrange=True,
+        ),
+        plot_bgcolor="white",
+        updatemenus=[
+            dict(
+                type="dropdown",
+                direction="down",
+                x=1.0,
+                y=1.14,
+                xanchor="right",
+                yanchor="top",
+                showactive=True,
+                active=0,
+                bgcolor="white",
+                bordercolor="#cccccc",
+                buttons=buttons,
+            )
+        ],
+    )
     return fig

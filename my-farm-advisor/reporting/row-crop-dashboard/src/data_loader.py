@@ -6,11 +6,14 @@ Missing source → None + reason logged, never a download.
 
 import json
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 import pandas as pd
+
+from texture import classify as classify_texture
 
 logger = logging.getLogger(__name__)
 
@@ -355,10 +358,12 @@ def load_soil(ctx: GrowerContext) -> Optional[dict]:
     result = {}
     farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
 
-    # Try farm-level summary first
+    # Try farm-level summary first. Farm slugs use hyphens while derived table
+    # names use underscores (e.g. ia_grower_iowa_ssurgo_summary.csv).
+    normalized = ctx.farm_slug.replace("-", "_")
     farm_summary_patterns = [
         f"{ctx.farm_slug}_ssurgo_summary.csv",
-        f"{ctx.farm_slug}_full_ssurgo.csv",
+        f"{normalized}_ssurgo_summary.csv",
     ]
     derived_tables = farm_path / "derived" / "tables"
 
@@ -630,47 +635,496 @@ def load_soil_texture(ctx: GrowerContext) -> Optional[pd.DataFrame]:
     Load soil texture data (sand, silt, clay) for all fields.
 
     Returns:
-        DataFrame with field_id, clay, sand, silt, compname, comppct.
+        DataFrame with field_id, clay, sand, silt, compname, comppct_r.
         None if missing, with reason logged.
     """
     farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
     derived_tables = farm_path / "derived" / "tables"
 
-    # Try farm-level full SSURGO first
-    full_patterns = [
-        f"{ctx.farm_slug}_full_ssurgo.csv",
-        "*.full_ssurgo.csv",
-    ]
+    # Real farm-level tables use underscores (e.g. ia_grower_iowa_full_ssurgo.csv)
+    # while farm_slug uses hyphens, so normalize and also glob for variants.
+    normalized = ctx.farm_slug.replace("-", "_")
+    candidates = []
+    if derived_tables.exists():
+        candidates.append(derived_tables / f"{normalized}_full_ssurgo.csv")
+        candidates.append(derived_tables / f"{normalized}_ssurgo_full.csv")
+        candidates.extend(sorted(derived_tables.glob("*_full_ssurgo.csv")))
+        candidates.extend(sorted(derived_tables.glob("*ssurgo*full*.csv")))
 
-    for pattern in full_patterns:
+    # De-duplicate while preserving order.
+    seen = set()
+    unique_candidates = []
+    for path in candidates:
+        if path not in seen:
+            seen.add(path)
+            unique_candidates.append(path)
+
+    def _parse(path: Path) -> Optional[pd.DataFrame]:
         try:
-            if pattern.startswith(ctx.farm_slug):
-                csv_path = derived_tables / pattern
-                if csv_path.exists():
-                    try:
-                        df = pd.read_csv(csv_path)
-                        if "claytotal_r" in df.columns and "sandtotal_r" in df.columns:
-                            # Compute silt
-                            df["silt"] = (100 - df["claytotal_r"] - df["sandtotal_r"]).clip(lower=0)
-                            df = df.rename(columns={"claytotal_r": "clay", "sandtotal_r": "sand"})
-                            logger.debug(f"Loaded soil texture from {pattern}")
-                            return df[["field_id", "clay", "sand", "silt", "compname", "comppct_r"]]
-                    except Exception as e:
-                        logger.debug(f"Could not parse {pattern}: {e}")
-            else:
-                matches = list(derived_tables.glob(pattern))
-                if matches:
-                    try:
-                        df = pd.read_csv(matches[0])
-                        if "claytotal_r" in df.columns and "sandtotal_r" in df.columns:
-                            df["silt"] = (100 - df["claytotal_r"] - df["sandtotal_r"]).clip(lower=0)
-                            df = df.rename(columns={"claytotal_r": "clay", "sandtotal_r": "sand"})
-                            logger.debug(f"Loaded soil texture from {matches[0].name}")
-                            return df[["field_id", "clay", "sand", "silt", "compname", "comppct_r"]]
-                    except Exception as e:
-                        logger.debug(f"Could not parse {matches[0].name}: {e}")
+            df = pd.read_csv(path)
         except Exception as e:
-            logger.debug(f"Soil texture search failed: {e}")
+            logger.debug(f"Could not read {path}: {e}")
+            return None
+
+        if "field_id" not in df.columns:
+            return None
+        if "claytotal_r" not in df.columns or "sandtotal_r" not in df.columns:
+            return None
+
+        out = pd.DataFrame({
+            "field_id": df["field_id"],
+            "clay": pd.to_numeric(df["claytotal_r"], errors="coerce"),
+            "sand": pd.to_numeric(df["sandtotal_r"], errors="coerce"),
+        })
+        if "silttotal_r" in df.columns:
+            out["silt"] = pd.to_numeric(df["silttotal_r"], errors="coerce")
+        else:
+            out["silt"] = 100.0 - out["clay"] - out["sand"]
+
+        out["compname"] = df["compname"] if "compname" in df.columns else None
+        out["comppct_r"] = (
+            pd.to_numeric(df["comppct_r"], errors="coerce")
+            if "comppct_r" in df.columns
+            else float("nan")
+        )
+
+        out = out.dropna(subset=["field_id", "clay", "sand", "silt"])
+        if out.empty:
+            return None
+
+        # Ternary plots require clay + sand + silt == 100; normalize defensively.
+        total = out[["clay", "sand", "silt"]].sum(axis=1)
+        out = out[total > 0].copy()
+        total = total[total > 0]
+        for col in ("clay", "sand", "silt"):
+            out[col] = out[col] / total * 100.0
+
+        return out if not out.empty else None
+
+    # Prefer a farm-level full SSURGO table.
+    for path in unique_candidates:
+        if path.exists():
+            parsed = _parse(path)
+            if parsed is not None:
+                logger.debug(f"Loaded soil texture from {path}")
+                return parsed
+
+    # Fallback: combine per-field ssurgo_full.csv tables.
+    frames = []
+    for field in ctx.fields:
+        field_id = field["field_id"]
+        field_csv = farm_path / "fields" / field_id / "soil" / "ssurgo_full.csv"
+        if field_csv.exists():
+            parsed = _parse(field_csv)
+            if parsed is not None:
+                parsed["field_id"] = field_id
+                frames.append(parsed)
+
+    if frames:
+        df = pd.concat(frames, ignore_index=True)
+        logger.debug(
+            f"Loaded soil texture from per-field SSURGO ({len(frames)} fields)"
+        )
+        return df
 
     logger.warning(f"Soil texture data not found for {ctx.grower_slug}/{ctx.farm_slug}")
     return None
+
+
+# ---------------------------------------------------------------------------
+# SSURGO horizon, restriction, and soil-type detail loaders
+# ---------------------------------------------------------------------------
+
+def _read_full_ssurgo(ctx: GrowerContext) -> Optional[pd.DataFrame]:
+    """Read the farm-level full SSURGO table, falling back to per-field files."""
+    farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
+    derived = farm_path / "derived" / "tables"
+    normalized = ctx.farm_slug.replace("-", "_")
+
+    candidates = []
+    if derived.exists():
+        candidates.append(derived / f"{normalized}_full_ssurgo.csv")
+        candidates.append(derived / f"{normalized}_ssurgo_full.csv")
+        candidates.extend(sorted(derived.glob("*_full_ssurgo.csv")))
+        candidates.extend(sorted(derived.glob("*ssurgo*full*.csv")))
+
+    seen = set()
+    for path in candidates:
+        if path in seen:
+            continue
+        seen.add(path)
+        if path.exists():
+            try:
+                df = pd.read_csv(path)
+                if "field_id" in df.columns:
+                    logger.debug(f"Loaded full SSURGO from {path}")
+                    return df
+            except Exception as e:
+                logger.debug(f"Could not parse {path}: {e}")
+
+    frames = []
+    for field in ctx.fields:
+        field_id = field["field_id"]
+        csv_path = farm_path / "fields" / field_id / "soil" / "ssurgo_full.csv"
+        if csv_path.exists():
+            try:
+                part = pd.read_csv(csv_path)
+                if "field_id" not in part.columns:
+                    part["field_id"] = field_id
+                frames.append(part)
+            except Exception as e:
+                logger.debug(f"Could not parse {csv_path}: {e}")
+
+    if frames:
+        logger.debug(f"Loaded full SSURGO from {len(frames)} per-field tables")
+        return pd.concat(frames, ignore_index=True)
+    return None
+
+
+def load_soil_horizons(ctx: GrowerContext) -> Optional[pd.DataFrame]:
+    """
+    Load SSURGO horizon detail for all fields.
+
+    Returns a tidy DataFrame with one row per component horizon:
+        field_id, map_unit, component, component_pct, drainage, top_in,
+        bottom_in, thickness_in, clay, silt, sand, texture_class, om, ph,
+        awc, cec, bulk_density
+    """
+    df = _read_full_ssurgo(ctx)
+    if df is None or df.empty:
+        logger.warning(f"No full SSURGO table for {ctx.grower_slug}/{ctx.farm_slug}")
+        return None
+
+    def col(name):
+        if name in df.columns:
+            return df[name]
+        return pd.Series([None] * len(df), index=df.index)
+
+    numeric_cols = {
+        "component_pct": "comppct_r",
+        "top_in": "hzdept_r",
+        "bottom_in": "hzdepb_r",
+        "clay": "claytotal_r",
+        "sand": "sandtotal_r",
+        "silt": "silttotal_r",
+        "om": "om_r",
+        "ph": "ph1to1h2o_r",
+        "awc": "awc_r",
+        "cec": "cec7_r",
+        "bulk_density": "dbthirdbar_r",
+    }
+
+    out = pd.DataFrame({
+        "field_id": col("field_id").astype(str),
+        "map_unit": col("mukey").astype(str),
+        "component": col("compname").astype(str),
+        "drainage": col("drainagecl").astype(str),
+    })
+    for target, source in numeric_cols.items():
+        out[target] = pd.to_numeric(col(source), errors="coerce")
+
+    out = out.dropna(subset=["top_in", "bottom_in"]).copy()
+    out["top_in"] = out["top_in"].clip(lower=0)
+    out["bottom_in"] = out["bottom_in"].clip(lower=0)
+    out["thickness_in"] = (out["bottom_in"] - out["top_in"]).clip(lower=0)
+
+    # Normalise the three texture fractions to 100 where present.
+    for name in ("clay", "sand", "silt"):
+        out[name] = pd.to_numeric(out[name], errors="coerce").astype(float)
+    tex = out[["clay", "sand", "silt"]]
+    total = tex.sum(axis=1)
+    valid = total > 0
+    for name in ("clay", "sand", "silt"):
+        out.loc[valid, name] = out.loc[valid, name] / total[valid] * 100.0
+
+    out["texture_class"] = [
+        classify_texture(clay, silt, sand)
+        for clay, silt, sand in zip(out["clay"], out["silt"], out["sand"])
+    ]
+
+    out = out.dropna(subset=["field_id"])
+    if out.empty:
+        return None
+    logger.debug(f"Loaded {len(out)} SSURGO horizons for {ctx.grower_slug}")
+    return out.reset_index(drop=True)
+
+
+def load_soil_restrictions(ctx: GrowerContext) -> Optional[pd.DataFrame]:
+    """
+    Load SSURGO restriction records for the farm.
+
+    Returns a DataFrame with field_id, component, kind, top_in, bottom_in,
+    and hardness (or None when no restrictions are recorded).
+    """
+    farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
+    derived = farm_path / "derived" / "tables"
+    candidates = []
+    if derived.exists():
+        candidates.extend(sorted(derived.glob("*ssurgo_restrictions.csv")))
+
+    frames = []
+    for path in candidates:
+        try:
+            df = pd.read_csv(path)
+        except Exception as e:
+            logger.debug(f"Could not parse {path}: {e}")
+            continue
+        if df.empty:
+            continue
+        field_col = "field_slug" if "field_slug" in df.columns else "field_id"
+        out = pd.DataFrame({
+            "field_id": df[field_col].astype(str) if field_col in df.columns else "",
+            "component": df["compname"].astype(str) if "compname" in df.columns else "",
+            "kind": df["reskind"].astype(str) if "reskind" in df.columns else "",
+            "top_in": pd.to_numeric(df.get("resdept_r"), errors="coerce"),
+            "bottom_in": pd.to_numeric(df.get("resdepb_r"), errors="coerce"),
+            "hardness": df["reshard"].astype(str) if "reshard" in df.columns else "",
+        })
+        frames.append(out)
+
+    if not frames:
+        return None
+
+    restrictions = pd.concat(frames, ignore_index=True)
+    restrictions = restrictions.dropna(subset=["field_id"])
+    if restrictions.empty:
+        return None
+    logger.debug(f"Loaded {len(restrictions)} SSURGO restrictions for {ctx.grower_slug}")
+    return restrictions.reset_index(drop=True)
+
+
+def _ring_area(coords) -> float:
+    """Signed planar area of a closed ring (degrees^2)."""
+    if not coords or len(coords) < 3:
+        return 0.0
+    total = 0.0
+    for i in range(len(coords) - 1):
+        x1, y1 = coords[i][0], coords[i][1]
+        x2, y2 = coords[i + 1][0], coords[i + 1][1]
+        total += x1 * y2 - x2 * y1
+    return abs(total) / 2.0
+
+
+def _geometry_area(geom) -> float:
+    """Planar area of a Polygon/MultiPolygon geometry."""
+    if not geom:
+        return 0.0
+    gtype = geom.get("type")
+    coords = geom.get("coordinates") or []
+    if gtype == "Polygon":
+        if not coords:
+            return 0.0
+        area = _ring_area(coords[0])
+        for hole in coords[1:]:
+            area -= _ring_area(hole)
+        return max(area, 0.0)
+    if gtype == "MultiPolygon":
+        return sum(_geometry_area({"type": "Polygon", "coordinates": poly}) for poly in coords)
+    return 0.0
+
+
+def _rdp(points, epsilon: float):
+    """Iterative Ramer-Douglas-Peucker simplification."""
+    if len(points) < 3:
+        return points
+    keep = [False] * len(points)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(points) - 1)]
+    while stack:
+        first, last = stack.pop()
+        if last <= first + 1:
+            continue
+        x1, y1 = points[first][0], points[first][1]
+        x2, y2 = points[last][0], points[last][1]
+        dx, dy = x2 - x1, y2 - y1
+        denom = math.hypot(dx, dy)
+        max_dist = -1.0
+        index = -1
+        for i in range(first + 1, last):
+            x, y = points[i][0], points[i][1]
+            if denom == 0:
+                dist = math.hypot(x - x1, y - y1)
+            else:
+                dist = abs(dy * x - dx * y + x2 * y1 - y2 * x1) / denom
+            if dist > max_dist:
+                max_dist = dist
+                index = i
+        if max_dist > epsilon and index > 0:
+            keep[index] = True
+            stack.append((first, index))
+            stack.append((index, last))
+    return [point for point, flag in zip(points, keep) if flag]
+
+
+def _simplify_ring(coords, tolerance: float):
+    """Simplify and round a ring, retaining closure and at least 4 points."""
+    if not coords:
+        return coords
+    simplified = _rdp([(p[0], p[1]) for p in coords], tolerance)
+    rounded = []
+    for x, y in simplified:
+        point = [round(float(x), 4), round(float(y), 4)]
+        if not rounded or rounded[-1] != point:
+            rounded.append(point)
+    if len(rounded) < 4:
+        rounded = [[round(float(p[0]), 4), round(float(p[1]), 4)] for p in coords]
+    if rounded[0] != rounded[-1]:
+        rounded.append(list(rounded[0]))
+    return rounded
+
+
+def _simplify_geometry(geom, tolerance: float = 0.00012):
+    """Simplify a GeoJSON Polygon/MultiPolygon in place-safe fashion."""
+    if not geom:
+        return geom
+    gtype = geom.get("type")
+    coords = geom.get("coordinates") or []
+    if gtype == "Polygon":
+        return {
+            "type": "Polygon",
+            "coordinates": [_simplify_ring(ring, tolerance) for ring in coords],
+        }
+    if gtype == "MultiPolygon":
+        return {
+            "type": "MultiPolygon",
+            "coordinates": [
+                [_simplify_ring(ring, tolerance) for ring in poly] for poly in coords
+            ],
+        }
+    return geom
+
+
+def _component_aggregates(horizons: pd.DataFrame) -> dict:
+    """Thickness-weighted attributes per (field, map unit, component)."""
+    aggregates = {}
+    for keys, sub in horizons.groupby(
+        ["field_id", "map_unit", "component"], dropna=False
+    ):
+        field_id, map_unit, component = keys
+        weights = sub["thickness_in"].fillna(0.0)
+
+        def weighted(name):
+            values = sub[name]
+            mask = values.notna() & (weights > 0)
+            if mask.any():
+                return float((values[mask] * weights[mask]).sum() / weights[mask].sum())
+            if values.notna().any():
+                return float(values.mean())
+            return None
+
+        drainage = None
+        if sub["drainage"].notna().any():
+            drainage = str(sub["drainage"].dropna().iloc[0])
+        component_pct = None
+        if sub["component_pct"].notna().any():
+            component_pct = float(sub["component_pct"].max())
+
+        aggregates[(str(field_id), str(map_unit), str(component))] = {
+            "clay": weighted("clay"),
+            "silt": weighted("silt"),
+            "sand": weighted("sand"),
+            "om": weighted("om"),
+            "ph": weighted("ph"),
+            "awc": weighted("awc"),
+            "cec": weighted("cec"),
+            "bd": weighted("bulk_density"),
+            "drain": drainage,
+            "component_pct": component_pct,
+        }
+    return aggregates
+
+
+def load_soil_types(ctx: GrowerContext) -> Optional[dict]:
+    """
+    Load and enrich per-field SSURGO soil-type polygons.
+
+    Returns a dict: field_id -> GeoJSON FeatureCollection. Each feature carries
+    the map-unit component attributes (texture class, clay/silt/sand, OM, pH,
+    AWC, CEC, bulk density, drainage) and its share of the field area.
+    """
+    horizons = load_soil_horizons(ctx)
+    aggregates = _component_aggregates(horizons) if horizons is not None else {}
+
+    farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
+    result = {}
+    total_features = 0
+
+    for field in ctx.fields:
+        field_id = field["field_id"]
+        path = farm_path / "fields" / field_id / "soil" / "ssurgo_soil_types.geojson"
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as e:
+            logger.debug(f"Could not parse {path}: {e}")
+            continue
+
+        features = []
+        areas = []
+        for feature in data.get("features", []):
+            props = feature.get("properties") or {}
+            geometry = feature.get("geometry")
+            if not geometry:
+                continue
+
+            feature_field = (
+                props.get("field_id_1")
+                or props.get("field_id_2")
+                or field_id
+            )
+            map_unit = str(props.get("mukey") or "")
+            component = str(props.get("compname") or "")
+            key = (str(feature_field), map_unit, component)
+            attrs = aggregates.get(key, {})
+
+            clay = attrs.get("clay")
+            silt = attrs.get("silt")
+            sand = attrs.get("sand")
+            texture = classify_texture(clay, silt, sand) if clay is not None else "Unknown"
+
+            area = _geometry_area(geometry)
+            areas.append(area)
+
+            features.append({
+                "type": "Feature",
+                "geometry": _simplify_geometry(geometry),
+                "properties": {
+                    "mupolygonkey": str(props.get("mupolygonkey") or ""),
+                    "mukey": map_unit,
+                    "compname": component,
+                    "texture": texture,
+                    "clay": round(clay, 1) if clay is not None else None,
+                    "silt": round(silt, 1) if silt is not None else None,
+                    "sand": round(sand, 1) if sand is not None else None,
+                    "om": round(attrs["om"], 2) if attrs.get("om") is not None else None,
+                    "ph": round(attrs["ph"], 2) if attrs.get("ph") is not None else None,
+                    "awc": round(attrs["awc"], 3) if attrs.get("awc") is not None else None,
+                    "cec": round(attrs["cec"], 1) if attrs.get("cec") is not None else None,
+                    "bd": round(attrs["bd"], 2) if attrs.get("bd") is not None else None,
+                    "drain": attrs.get("drain"),
+                    "share": None,
+                },
+            })
+
+        if not features:
+            continue
+
+        total_area = sum(areas)
+        for feature, area in zip(features, areas):
+            feature["properties"]["share"] = (
+                round(area / total_area * 100.0, 1) if total_area > 0 else None
+            )
+
+        result[field_id] = {"type": "FeatureCollection", "features": features}
+        total_features += len(features)
+
+    if not result:
+        logger.warning(f"No soil-type polygons for {ctx.grower_slug}/{ctx.farm_slug}")
+        return None
+
+    logger.debug(
+        f"Loaded {total_features} soil-type polygons across {len(result)} fields "
+        f"for {ctx.grower_slug}"
+    )
+    return result

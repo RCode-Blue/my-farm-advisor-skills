@@ -6,8 +6,156 @@ CLI entry point. Orchestrates data loading, scoring, and dashboard HTML generati
 """
 
 import argparse
+import logging
+import os
 import sys
 from pathlib import Path
+
+from data_loader import (
+    load_grower_context,
+    load_soil,
+    load_weather,
+    load_ndvi,
+    load_rotation,
+    load_field_boundaries,
+    load_soil_texture,
+    load_soil_horizons,
+    load_soil_restrictions,
+    load_soil_types,
+)
+from regions import get_region
+from scores import compute_soil_health, compute_risk_index
+from figures import (
+    fig_ndvi_variability,
+    fig_climate_context,
+    fig_field_map,
+    fig_soil_comparison,
+    fig_texture_triangle,
+    _ndvi_year_matrix,
+)
+from template import render_html
+from export import export_dashboard_html
+
+logger = logging.getLogger(__name__)
+
+
+def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None) -> Path:
+    """
+    Build and export dashboard HTML for a grower.
+
+    Args:
+        grower_slug: grower identifier
+        data_root: data-pipeline root directory
+        output_path: destination HTML file (optional)
+
+    Returns:
+        Path to output HTML file
+
+    Raises:
+        RuntimeError: if grower not found or data loading fails
+    """
+    logger.info(f"Building dashboard for {grower_slug}...")
+
+    # Load grower context
+    ctx = load_grower_context(grower_slug, data_root)
+    if ctx is None:
+        raise RuntimeError(f"Grower '{grower_slug}' not found in {data_root}")
+
+    display_name = (
+        ctx.farm_metadata.get("display_name")
+        or ctx.grower_slug.replace("-", " ").title()
+    )
+    region = get_region(ctx.farm_metadata)
+    logger.info(f"  → Grower: {display_name}")
+    logger.info(f"  → Region: {getattr(region, 'region_label', 'Unknown')}")
+    logger.info(f"  → Fields: {len(ctx.fields)}")
+
+    # Load all data sources
+    logger.info("Loading soil data...")
+    soil_data = load_soil(ctx)
+
+    logger.info("Loading weather data...")
+    weather_data = load_weather(ctx)
+
+    logger.info("Loading NDVI data...")
+    ndvi_data = load_ndvi(ctx)
+
+    logger.info("Loading rotation data...")
+    rotation_data = load_rotation(ctx)
+
+    logger.info("Loading field boundaries...")
+    boundaries = load_field_boundaries(ctx)
+
+    logger.info("Loading soil texture...")
+    texture_data = load_soil_texture(ctx)
+
+    logger.info("Loading SSURGO soil detail...")
+    soil_horizons = load_soil_horizons(ctx)
+    soil_restrictions = load_soil_restrictions(ctx)
+    soil_types = load_soil_types(ctx)
+
+    # Compute NDVI matrix (optional, for heatmap optimization)
+    logger.info("Building NDVI matrix...")
+    ndvi_matrix = _ndvi_year_matrix(ctx, ndvi_data)
+
+    # Compute scores first: map and soil figures need them.
+    logger.info("Computing soil health scores...")
+    soil_health_scores = compute_soil_health(ctx.fields, soil_data)
+
+    logger.info("Computing risk index...")
+    risk_scores = compute_risk_index(
+        ctx.fields, weather_data, ndvi_data, soil_data, rotation_data
+    )
+
+    # Build figures
+    logger.info("Building figures...")
+    figures_dict = {
+        "ndvi": fig_ndvi_variability(ctx.fields, ndvi_data, ndvi_matrix, region),
+        "climate": fig_climate_context(ctx.fields, weather_data, region),
+        "field_map": fig_field_map(
+            ctx.fields, boundaries, soil_health_scores, risk_scores, region
+        ),
+        "soil": fig_soil_comparison(
+            ctx.fields, soil_health_scores
+        ),
+        "texture": fig_texture_triangle(soil_health_scores, texture_data),
+    }
+
+    # Build narrative
+    from narrative import build_narrative
+    logger.info("Building narrative...")
+    narrative = build_narrative(ctx, soil_health_scores, risk_scores)
+
+    # Determine output path
+    if output_path is None:
+        output_path = (
+            ctx.data_root
+            / "growers"
+            / ctx.grower_slug
+            / "farms"
+            / ctx.farm_slug
+            / "derived"
+            / "dashboards"
+            / "row-crop-dashboard.html"
+        )
+
+    # Export
+    logger.info(f"Exporting dashboard to {output_path}...")
+    output_file = export_dashboard_html(
+        ctx=ctx,
+        figures=figures_dict,
+        soil_health_scores=soil_health_scores,
+        risk_scores=risk_scores,
+        narrative=narrative,
+        soil_horizons=soil_horizons,
+        soil_restrictions=soil_restrictions,
+        soil_types=soil_types,
+        soil_summary=soil_data,
+        output_dir=output_path.parent,
+    )
+
+    logger.info(f"✓ Dashboard built successfully: {output_file}")
+    return output_file
 
 
 def main():
@@ -17,8 +165,8 @@ def main():
         epilog="""\
 Examples:
   %(prog)s --grower ia-grower
-  %(prog)s --grower il-grower --data-root /data
-  %(prog)s --grower ne-grower --out dashboards/my-dashboard.html
+  %(prog)s --grower il-grower --data-root /data/my-farm-advisor-runtime/data-pipeline
+  %(prog)s --grower ne-grower --out /tmp/dashboards/ne-dashboard.html
         """,
     )
     parser.add_argument(
@@ -39,19 +187,42 @@ Examples:
         metavar="PATH",
         help="Output HTML path (defaults to derived/dashboards/row-crop-dashboard.html)",
     )
+    parser.add_argument(
+        "-v", "--verbose",
+        action="store_true",
+        help="Enable verbose logging",
+    )
 
     args = parser.parse_args()
 
-    if not args.data_root:
-        import os
+    # Setup logging
+    log_level = logging.DEBUG if args.verbose else logging.INFO
+    logging.basicConfig(
+        level=log_level,
+        format="%(levelname)s: %(message)s",
+    )
 
+    # Get data root
+    if not args.data_root:
         args.data_root = os.environ.get("DATA_PIPELINE_DATA_ROOT")
         if not args.data_root:
             parser.error(
                 "No --data-root provided and DATA_PIPELINE_DATA_ROOT not set"
             )
 
-    raise NotImplementedError("Dashboard build not yet implemented")
+    data_root = Path(args.data_root) / "data-pipeline"
+    if not data_root.exists():
+        parser.error(f"Data root does not exist: {data_root}")
+
+    output_path = Path(args.out) if args.out else None
+
+    try:
+        output_file = build_dashboard(args.grower, data_root, output_path)
+        print(f"\n✓ Success! Dashboard exported to:\n  {output_file}")
+        sys.exit(0)
+    except Exception as e:
+        logger.error(f"✗ Failed to build dashboard: {e}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

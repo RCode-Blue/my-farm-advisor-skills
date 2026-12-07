@@ -1,77 +1,93 @@
 # 📊 Sample Reports — View Locally
 
-Three sample dashboards have been generated and are available in the `reports/` folder.
+Three sample dashboards are generated into the `reports/` folder.
 
-**All reports are gitignored** (see `.gitignore`) — they won't be committed to the repository.
+**All reports are gitignored** (see `.gitignore`) — they stay in your workspace and
+are never committed to the repository.
+
+Each report is a **single self-contained HTML file**: Plotly.js and all styling are
+inlined, and GeoJSON is embedded, so the dashboard works with **no internet
+connection**.
 
 ## 🌐 How to View
 
 ### **Option 1: Direct File View (Easiest)**
 
-The reports are located in this folder:
+Reports live in:
 ```
 /home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/
 ```
 
-**To view, copy one of these paths into your browser address bar:**
+Paste one of these into your browser address bar:
 
 ```
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261206_044043.html
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261206_044044.html
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261206_044044.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261207_005903.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261207_005907.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261207_005910.html
 ```
 
 ### **Option 2: Flask Server**
 
 ```bash
 cd /home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard
-export DATA_PIPELINE_DATA_ROOT=/home/coder/my-farm-advisor-runtime/data-pipeline
+export DATA_PIPELINE_DATA_ROOT=/home/coder/my-farm-advisor-runtime
 python src/dashboard.py
 ```
 
 Then open: `http://localhost:5000/admin`
 
+(The Flask app requires Flask installed; the static HTML reports above do not.)
+
 ## 📋 Available Reports
 
 | Region | Filename | Size |
 |--------|----------|------|
-| Iowa | `row-crop-dashboard_ia-grower_20261206_044043.html` | 76 KB |
-| Illinois | `row-crop-dashboard_il-grower_20261206_044044.html` | 74 KB |
-| Nebraska | `row-crop-dashboard_ne-grower_20261206_044044.html` | 99 KB |
+| Iowa | `row-crop-dashboard_ia-grower_20261207_005903.html` | 5.1 MB |
+| Illinois | `row-crop-dashboard_il-grower_20261207_005907.html` | 4.9 MB |
+| Nebraska | `row-crop-dashboard_ne-grower_20261207_005910.html` | 4.9 MB |
+
+Sizes are larger than the old exports because the full Plotly.js bundle is now
+inlined (this is what makes the reports truly offline).
 
 Each report includes:
-- ✅ NDVI Variability (heatmap + bars)
-- ✅ Climate Context (precip, GDD, heat)
-- ✅ Field Map (Risk ⇄ Soil toggle)
-- ✅ Soil Comparison (components + texture)
-- ✅ Score tables + field cards
+- ✅ Dashboard Overview (data-driven summary + top-risk field)
+- ✅ Top Risk Fields, Soil Opportunities, Next Steps, Limitations
+- ✅ NDVI Variability (heatmap + crop-adjusted bars)
+- ✅ Climate Context (precip, GDD, heat) — farm-level, context only
+- ✅ Field Map (offline geo map, Risk ⇄ Soil toggle)
+- ✅ Soil Comparison (stacked component bars per field)
+- ✅ USDA Soil Texture Triangle (12-class pastel triangle, field averages + per-field horizon dropdown)
+- ✅ SSURGO Soil Detail (per-field summary, series/metric soil-type map, soil-pit depth profile, horizon table, restrictions, CSV download)
+- ✅ Score tables for Soil Health and Field Risk
 - ✅ 100% offline, fully self-contained
-
-## 📖 Documentation
-
-For how to interpret the dashboards, see:
-- `docs/USER_GUIDE.md` — Comprehensive guide
-- `QUICK_START.md` — Getting started
-- `PHASE_5_SUMMARY.md` — What's new in Phase 5
 
 ## 🔧 Regenerating Reports
 
-To create new reports for other growers or update existing ones:
-
 ```bash
-cd /home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard
-export DATA_PIPELINE_DATA_ROOT=/home/coder/my-farm-advisor-runtime/data-pipeline
+cd /home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/src
+source /home/coder/my-farm-advisor-runtime/data-pipeline/.venv/bin/activate
+export DATA_PIPELINE_DATA_ROOT=/home/coder/my-farm-advisor-runtime
 
-# Option 1: CLI
-python src/build_dashboard.py --grower ia-grower --output reports/
+# Build one grower into reports/ (output filename is timestamped)
+python build_dashboard.py --grower ia-grower --out ../reports/ia-grower.html
 
-# Option 2: Python
-python src/export.py
-
-# Option 3: Flask server (interactive)
-python src/dashboard.py
-# Then use admin panel at http://localhost:5000/admin
+# Or batch-export all growers
+python ../scripts/export_all_growers.py \
+  --data-root /home/coder/my-farm-advisor-runtime/data-pipeline \
+  --output ../reports
 ```
+
+Notes:
+- `DATA_PIPELINE_DATA_ROOT` should point at the runtime root that contains
+  `data-pipeline/` (the builder appends `data-pipeline`).
+- `--out` is used to choose the destination folder; the builder adds a timestamp
+  to the filename.
+
+## 📖 Documentation
+
+- `docs/USER_GUIDE.md` — how to interpret each figure
+- `QUICK_START.md` — running the server and building reports
+- `PHASE_5_SUMMARY.md` — Phase 5 deliverables
 
 ## ✅ Git Status
 
@@ -82,13 +98,6 @@ reports/
 !templates/*.html
 ```
 
-This means:
-- ✅ Reports stay in your workspace
-- ✅ You can view them locally anytime
-- ✅ They won't clutter the repository
-- ✅ They won't cause merge conflicts
-- ✅ Each developer can generate their own
-
 ---
 
-**Status**: ✅ All 3 sample reports ready to view locally in `reports/` folder
+**Status**: ✅ All 3 sample reports regenerated, offline, with texture triangle and SSURGO soil detail.

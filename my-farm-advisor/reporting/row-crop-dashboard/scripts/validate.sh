@@ -4,7 +4,7 @@
 set -e
 
 SKILL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO_ROOT="$(cd "${SKILL_ROOT}/../../../../" && pwd)"
+REPO_ROOT="$(cd "${SKILL_ROOT}/../.." && pwd)"
 
 echo "=== Row Crop Dashboard Validation ==="
 echo "Skill root: $SKILL_ROOT"
@@ -18,23 +18,25 @@ echo ""
 echo "=== Phase 3+4: Scoring & Figures ==="
 echo "Testing data loading, scoring, and figure generation on all demo growers..."
 
-cd "${REPO_ROOT}"
+cd "${SKILL_ROOT}"
 source /home/coder/my-farm-advisor-runtime/data-pipeline/.venv/bin/activate
 
-python3 << 'PYTEST'
+DASHBOARD_SRC="${SKILL_ROOT}/src" python3 << 'PYTEST'
+import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, 'my-farm-advisor/reporting/row-crop-dashboard/src')
+sys.path.insert(0, os.environ['DASHBOARD_SRC'])
 
 from data_loader import (
     load_grower_context, load_weather, load_ndvi, load_soil, load_rotation,
-    load_field_boundaries, load_soil_texture
+    load_field_boundaries, load_soil_texture, load_soil_horizons,
+    load_soil_restrictions, load_soil_types
 )
 from scores import compute_soil_health, compute_risk_index
 from figures import (
     fig_ndvi_variability, fig_climate_context, fig_field_map, fig_soil_comparison,
-    _ndvi_year_matrix
+    fig_texture_triangle, _ndvi_year_matrix
 )
 
 data_root = Path('/home/coder/my-farm-advisor-runtime/data-pipeline')
@@ -122,17 +124,41 @@ for grower in test_growers:
     else:
         print(f"⚠ Fig 3 (Map): skipped (no boundaries)")
     
-    fig4 = fig_soil_comparison(ctx.fields, soil_scores, texture, region)
+    fig4 = fig_soil_comparison(ctx.fields, soil_scores)
     if fig4:
         figs.append(("Soil Comparison", fig4))
         json_str = fig4.to_json()
         if 'http' in json_str.lower():
             print(f"✗ Soil figure contains URLs")
             sys.exit(1)
-        print(f"✓ Fig 4 (Soil): {len(json_str)//1024} KB (with texture triangle)")
+        print(f"✓ Fig 4 (Soil bars): {len(json_str)//1024} KB")
     else:
-        print(f"⚠ Fig 4 (Soil): skipped (no data)")
-    
+        print(f"⚠ Fig 4 (Soil bars): skipped (no data)")
+
+    fig5 = fig_texture_triangle(soil_scores, texture)
+    if fig5:
+        figs.append(("Texture Triangle", fig5))
+        json_str = fig5.to_json()
+        if 'http' in json_str.lower():
+            print(f"✗ Texture figure contains URLs")
+            sys.exit(1)
+        print(f"✓ Fig 5 (Texture): {len(json_str)//1024} KB (12 USDA classes)")
+    else:
+        print(f"⚠ Fig 5 (Texture): skipped (no data)")
+
+    horizons = load_soil_horizons(ctx)
+    restrictions = load_soil_restrictions(ctx)
+    soil_types = load_soil_types(ctx)
+    if horizons is None or horizons.empty:
+        print(f"✗ {grower}: no SSURGO horizon detail")
+        sys.exit(1)
+    if soil_types is None or not soil_types:
+        print(f"✗ {grower}: no soil-type polygons")
+        sys.exit(1)
+    n_types = sum(len(fc['features']) for fc in soil_types.values())
+    n_restrictions = 0 if restrictions is None else len(restrictions)
+    print(f"✓ SSURGO detail: {len(horizons)} horizons, {n_types} polygons, {n_restrictions} restrictions")
+
     print(f"✓ {grower}: {len(figs)} figures generated\n")
 
 print("\n✓ All validation checks passed")

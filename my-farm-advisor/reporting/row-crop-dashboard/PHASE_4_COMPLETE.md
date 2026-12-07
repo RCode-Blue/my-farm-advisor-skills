@@ -63,7 +63,7 @@ Total Tests: 12 ✅ ALL PASS
 ## Key Features
 
 ### 🌐 100% Offline
-- No external tile service (map uses open-street-map style, no token)
+- No external tile service (map uses a native geo choropleth with no basemap tiles)
 - GeoJSON fully inlined
 - Rasterio extraction optional (graceful fallback)
 - Safe to share, embed, deploy without secrets

@@ -1,37 +1,1721 @@
 """
-HTML template: render self-contained offline dashboard with GeoJSON inline.
+HTML template: render a fully self-contained, offline dashboard.
 
-Composed narrative, embedded Plotly figures, score breakdowns, interpretation.
-Target < ~15 MB.
+All assets are inlined (Plotly.js, CSS). Figures carry their GeoJSON inline.
+No external network requests are made at view time.
 """
 
-from pathlib import Path
+import json
+import math
 from typing import Optional
 
+import pandas as pd
 
-def render(
+from texture import TEXTURE_CLASS_COLORS, classify as classify_texture
+
+try:  # Plotly ships the full JS bundle; inline it for true offline viewing.
+    from plotly.offline import get_plotlyjs
+except Exception:  # pragma: no cover - plotting still degrades gracefully
+    get_plotlyjs = None
+
+
+def _plotly_js() -> str:
+    """Return the Plotly.js bundle to inline, or an empty string."""
+    if get_plotlyjs is None:
+        return ""
+    try:
+        return get_plotlyjs()
+    except Exception:  # pragma: no cover
+        return ""
+
+
+def _fnum(value, digits: int = 2):
+    """Round a numeric value for JSON, returning None for missing values."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(number) or math.isinf(number):
+        return None
+    return round(number, digits)
+
+
+def _ftext(value) -> str:
+    """Return a clean string for a possibly-missing pandas value."""
+    if value is None:
+        return ""
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    return str(value).strip()
+
+
+def _as_int(value, default: int = 0) -> int:
+    """Best-effort integer conversion for possibly-missing values."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if math.isnan(number) or math.isinf(number):
+        return default
+    return int(number)
+
+
+def _weighted_summary(sub: pd.DataFrame, restriction_count: int = 0):
+    """Thickness-weighted summary for a set of horizon rows."""
+    if sub is None or sub.empty:
+        return None
+
+    weights = pd.to_numeric(sub["thickness_in"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    if weights.sum() <= 0:
+        weights = pd.Series([1.0] * len(sub), index=sub.index)
+
+    def weighted(name: str, digits: int):
+        values = pd.to_numeric(sub[name], errors="coerce")
+        mask = values.notna() & (weights > 0)
+        if mask.any():
+            return _fnum((values[mask] * weights[mask]).sum() / weights[mask].sum(), digits)
+        if values.notna().any():
+            return _fnum(values.mean(), digits)
+        return None
+
+    clay = weighted("clay", 1)
+    silt = weighted("silt", 1)
+    sand = weighted("sand", 1)
+    texture = "Unknown"
+    if clay is not None and silt is not None and sand is not None:
+        texture = classify_texture(clay, silt, sand)
+
+    drainage_values = sub["drainage"].dropna()
+    drainage = (
+        _ftext(drainage_values.mode().iloc[0])
+        if not drainage_values.empty
+        else ""
+    )
+
+    component_weights = (
+        sub.groupby("component")["thickness_in"].sum().sort_values(ascending=False)
+    )
+    dominant = _ftext(component_weights.index[0]) if not component_weights.empty else ""
+
+    return {
+        "texture": texture,
+        "drainage": drainage,
+        "dominant": dominant,
+        "clay": clay,
+        "silt": silt,
+        "sand": sand,
+        "om": weighted("om", 2),
+        "ph": weighted("ph", 2),
+        "awc": weighted("awc", 3),
+        "cec": weighted("cec", 1),
+        "bd": weighted("bulk_density", 2),
+        "components": int(sub["component"].nunique()),
+        "map_units": int(sub["map_unit"].nunique()),
+        "restrictions": int(restriction_count),
+    }
+
+
+def _summary_from_soil_row(row: dict, restriction_count: int = 0):
+    """Fallback summary built from the farm-level SSURGO summary table."""
+    if not row:
+        return None
+    clay = _fnum(row.get("avg_clay_pct"), 1)
+    sand = _fnum(row.get("avg_sand_pct"), 1)
+    silt = None
+    if clay is not None and sand is not None:
+        silt = _fnum(max(0.0, 100.0 - clay - sand), 1)
+    texture = (
+        classify_texture(clay, silt, sand)
+        if clay is not None and silt is not None
+        else "Unknown"
+    )
+    return {
+        "texture": texture,
+        "drainage": _ftext(row.get("drainage_class")),
+        "dominant": _ftext(row.get("dominant_soil")),
+        "clay": clay,
+        "silt": silt,
+        "sand": sand,
+        "om": _fnum(row.get("avg_om_pct"), 2),
+        "ph": _fnum(row.get("avg_ph"), 2),
+        "awc": _fnum(row.get("total_aws_cm"), 2),
+        "cec": _fnum(row.get("avg_cec"), 1),
+        "bd": None,
+        "components": _as_int(row.get("n_components")),
+        "map_units": _as_int(row.get("n_mukeys")),
+        "restrictions": int(restriction_count),
+    }
+
+
+def _build_soil_detail(
+    ctx,
+    soil_horizons: Optional[pd.DataFrame],
+    soil_restrictions: Optional[pd.DataFrame],
+    soil_types: Optional[dict],
+    soil_summary: Optional[dict],
+) -> dict:
+    """Assemble the JSON payload consumed by the SSURGO detail card."""
+    field_ids = [field["field_id"] for field in ctx.fields]
+    horizons_by_field = {}
+    restrictions_by_field = {}
+
+    if soil_restrictions is not None and not soil_restrictions.empty:
+        for field_id, sub in soil_restrictions.groupby("field_id"):
+            records = []
+            for _, row in sub.iterrows():
+                records.append(
+                    {
+                        "field_id": _ftext(field_id),
+                        "component": _ftext(row.get("component")),
+                        "kind": _ftext(row.get("kind")),
+                        "top_in": _fnum(row.get("top_in"), 1),
+                        "bottom_in": _fnum(row.get("bottom_in"), 1),
+                        "hardness": _ftext(row.get("hardness")),
+                    }
+                )
+            restrictions_by_field[_ftext(field_id)] = records
+
+    if soil_horizons is not None and not soil_horizons.empty:
+        for field_id, sub in soil_horizons.groupby("field_id"):
+            records = []
+            for _, row in sub.iterrows():
+                records.append(
+                    {
+                        "field_id": _ftext(field_id),
+                        "component": _ftext(row.get("component")),
+                        "map_unit": _ftext(row.get("map_unit")),
+                        "component_pct": _fnum(row.get("component_pct"), 0),
+                        "drainage": _ftext(row.get("drainage")),
+                        "top_in": _fnum(row.get("top_in"), 1),
+                        "bottom_in": _fnum(row.get("bottom_in"), 1),
+                        "thickness_in": _fnum(row.get("thickness_in"), 1),
+                        "texture": _ftext(row.get("texture_class")),
+                        "clay": _fnum(row.get("clay"), 1),
+                        "silt": _fnum(row.get("silt"), 1),
+                        "sand": _fnum(row.get("sand"), 1),
+                        "om": _fnum(row.get("om"), 2),
+                        "ph": _fnum(row.get("ph"), 2),
+                        "awc": _fnum(row.get("awc"), 3),
+                        "cec": _fnum(row.get("cec"), 1),
+                        "bd": _fnum(row.get("bulk_density"), 2),
+                    }
+                )
+            horizons_by_field[_ftext(field_id)] = records
+
+    summaries = {}
+    for field_id in field_ids:
+        if soil_horizons is not None and field_id in horizons_by_field:
+            sub = soil_horizons[soil_horizons["field_id"] == field_id]
+            count = len(restrictions_by_field.get(field_id, []))
+            summaries[field_id] = _weighted_summary(sub, count)
+        else:
+            fallback = (soil_summary or {}).get(field_id)
+            summaries[field_id] = _summary_from_soil_row(
+                fallback, len(restrictions_by_field.get(field_id, []))
+            )
+
+    farm_summary = None
+    if soil_horizons is not None and not soil_horizons.empty:
+        farm_summary = _weighted_summary(
+            soil_horizons, sum(len(v) for v in restrictions_by_field.values())
+        )
+    if farm_summary is None:
+        rows = [s for s in summaries.values() if s]
+        if rows:
+            farm_summary = {
+                key: (
+                    round(sum(r[key] for r in rows if r.get(key) is not None) /
+                          max(1, sum(1 for r in rows if r.get(key) is not None)), 1)
+                    if key in {"clay", "silt", "sand", "om", "ph", "awc", "cec"}
+                    else None
+                )
+                for key in ("clay", "silt", "sand", "om", "ph", "awc", "cec")
+            }
+            farm_summary.update(
+                {
+                    "texture": "Mixed",
+                    "drainage": "",
+                    "dominant": "",
+                    "bd": None,
+                    "components": len(field_ids),
+                    "map_units": sum((s or {}).get("map_units", 0) for s in rows),
+                    "restrictions": sum(len(v) for v in restrictions_by_field.values()),
+                }
+            )
+    summaries["__all__"] = farm_summary
+
+    types_payload = {}
+    for field_id, collection in (soil_types or {}).items():
+        features = []
+        for feature in collection.get("features", []):
+            properties = dict(feature.get("properties") or {})
+            properties["field_id"] = field_id
+            features.append(
+                {
+                    "type": "Feature",
+                    "geometry": feature.get("geometry"),
+                    "properties": properties,
+                }
+            )
+        types_payload[field_id] = {"type": "FeatureCollection", "features": features}
+
+    return {
+        "order": field_ids,
+        "summaries": summaries,
+        "horizons": horizons_by_field,
+        "restrictions": restrictions_by_field,
+        "soil_types": types_payload,
+    }
+
+
+
+def render_html(
     ctx,
     figures: dict,
-    soil_health_scores: dict,
-    risk_scores: dict,
+    soil_health_scores: Optional[pd.DataFrame],
+    risk_scores: Optional[pd.DataFrame],
     narrative: dict,
-    out_path: Path,
-) -> Path:
+    soil_horizons: Optional[pd.DataFrame] = None,
+    soil_restrictions: Optional[pd.DataFrame] = None,
+    soil_types: Optional[dict] = None,
+    soil_summary: Optional[dict] = None,
+) -> str:
     """
     Render self-contained HTML dashboard.
 
     Args:
         ctx: GrowerContext
-        figures: dict of Plotly Figure objects keyed by name
+        figures: dict of Plotly Figure objects keyed by name:
+            'ndvi', 'climate', 'field_map', 'soil', 'texture'
         soil_health_scores: DataFrame of scores + components
         risk_scores: DataFrame of scores + components
         narrative: dict with interpretation blocks
-        out_path: destination HTML file
+        soil_horizons: optional DataFrame of SSURGO horizon records
+        soil_restrictions: optional DataFrame of restrictive features
+        soil_types: optional dict of per-field soil-type GeoJSON
+        soil_summary: optional dict of farm-level SSURGO summaries
 
     Returns:
-        Path to output HTML
-
-    Raises:
-        NotImplementedError: if logic is not yet written
+        HTML string (self-contained, offline)
     """
-    raise NotImplementedError("HTML rendering not yet implemented")
+    # Embed figures as real JSON objects (not repr strings) so JS can consume them.
+    figures_payload = {}
+    for name, fig in figures.items():
+        if fig is not None:
+            try:
+                figures_payload[name] = json.loads(fig.to_json())
+            except Exception:
+                figures_payload[name] = None
+        else:
+            figures_payload[name] = None
+
+    # Escape "</" so a stray sequence cannot terminate the <script> block.
+    figures_js = json.dumps(figures_payload).replace("</", "<\\/")
+    plotly_js = _plotly_js()
+
+    # Human-readable labels sourced from metadata (no hardcoded grower/region).
+    grower_label = (
+        ctx.farm_metadata.get("display_name")
+        or ctx.grower_slug.replace("-", " ").title()
+    )
+    region_label = (
+        ctx.farm_metadata.get("region")
+        or ctx.farm_metadata.get("state")
+        or "Unknown Region"
+    )
+
+    # Prepare score tables
+    soil_table_html = (
+        _dataframe_to_html(soil_health_scores, "Soil Health Scores")
+        if soil_health_scores is not None
+        else "<p>No soil data available</p>"
+    )
+    risk_table_html = (
+        _dataframe_to_html(risk_scores, "Field Risk Index")
+        if risk_scores is not None
+        else "<p>No risk data available</p>"
+    )
+
+    # Build narrative sections
+    narrative_html = _build_narrative_html(narrative)
+
+    # Soil texture and SSURGO detail payloads (JSON for the client renderers).
+    soil_detail = _build_soil_detail(
+        ctx, soil_horizons, soil_restrictions, soil_types, soil_summary
+    )
+    soil_detail_js = json.dumps(soil_detail, separators=(",", ":")).replace("</", "<\\/")
+
+    extra_css = """
+        /* ----- Soil texture triangle + SSURGO detail ----- */
+        .card-head-flex {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+        .card-head-flex h3 { margin: 0; }
+        .soil-control {
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
+            font-size: 0.85rem;
+            color: #fff;
+        }
+        .soil-control select {
+            padding: 0.3rem 0.5rem;
+            border-radius: 4px;
+            border: 1px solid rgba(255,255,255,0.55);
+            background: #fff;
+            color: #111;
+            font-size: 0.85rem;
+        }
+        .btn-download {
+            background: #fff;
+            color: #1e3a5f;
+            border: 1px solid #fff;
+            font-weight: 600;
+        }
+        .btn-download:hover { background: #eef3fa; }
+        .soil-summary {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+            gap: 0.55rem;
+            margin-bottom: 1.25rem;
+        }
+        .soil-stat {
+            background: var(--light-bg);
+            border-left: 3px solid var(--secondary-color);
+            border-radius: 4px;
+            padding: 0.5rem 0.65rem;
+        }
+        .soil-stat .label {
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #6c757d;
+        }
+        .soil-stat .value {
+            font-size: 1rem;
+            font-weight: 600;
+            color: #1e3a5f;
+            word-break: break-word;
+        }
+        .soil-panel {
+            background: #fff;
+            border: 1px solid #e6e6e6;
+            border-radius: 6px;
+            padding: 0.85rem;
+        }
+        .soil-panel h4 {
+            margin: 0 0 0.55rem;
+            font-size: 0.98rem;
+            color: var(--primary-color);
+        }
+        .soil-panel-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+            margin-bottom: 0.45rem;
+        }
+        .soil-panel-head h4 { margin: 0; }
+        .soil-panel-head select {
+            padding: 0.24rem 0.4rem;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 0.82rem;
+            background: #fff;
+        }
+        .soil-row { margin-bottom: 1.25rem; }
+        .soil-map { width: 100%; min-height: 300px; }
+        .soil-map svg { display: block; width: 100%; height: auto; }
+        .soil-map path:hover { stroke: #111; stroke-width: 1.4; cursor: pointer; }
+        .soil-map-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.35rem 0.85rem;
+            margin-top: 0.55rem;
+            font-size: 0.74rem;
+            color: #444;
+            line-height: 1.35;
+        }
+        .soil-legend-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.32rem;
+        }
+        .soil-swatch {
+            width: 12px;
+            height: 12px;
+            border-radius: 2px;
+            display: inline-block;
+            border: 1px solid rgba(0,0,0,0.18);
+        }
+        .soil-gradient {
+            height: 12px;
+            width: 120px;
+            border-radius: 2px;
+            border: 1px solid rgba(0,0,0,0.18);
+            display: inline-block;
+        }
+        .soil-empty {
+            color: #888;
+            font-size: 0.88rem;
+            padding: 0.8rem 0;
+        }
+        .soil-profile {
+            display: flex;
+            gap: 0.6rem;
+            align-items: flex-start;
+            min-height: 320px;
+            overflow-x: auto;
+            padding-bottom: 0.25rem;
+        }
+        .soil-depth-axis {
+            position: relative;
+            width: 40px;
+            height: 320px;
+            flex: 0 0 40px;
+            font-size: 0.66rem;
+            color: #666;
+            margin-top: 2.5rem;
+        }
+        .soil-depth-tick {
+            position: absolute;
+            right: 4px;
+            transform: translateY(-50%);
+        }
+        .soil-pit {
+            display: flex;
+            gap: 0.5rem;
+            align-items: flex-start;
+        }
+        .soil-column { width: 112px; flex: 0 0 112px; }
+        .soil-column-title {
+            font-size: 0.72rem;
+            font-weight: 600;
+            color: #1e3a5f;
+            height: 2.5rem;
+            line-height: 1.15;
+            overflow: hidden;
+        }
+        .soil-column-title small {
+            display: block;
+            font-weight: 400;
+            color: #777;
+            font-size: 0.64rem;
+        }
+        .soil-column-body {
+            position: relative;
+            height: 320px;
+            border: 1px solid #999;
+            background: #fafafa;
+            display: flex;
+            flex-direction: column;
+        }
+        .soil-hz {
+            width: 100%;
+            border-bottom: 1px solid rgba(255,255,255,0.7);
+            font-size: 0.6rem;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            overflow: hidden;
+            padding: 0 2px;
+            text-shadow: 0 0 2px rgba(0,0,0,0.65);
+            flex-shrink: 0;
+        }
+        .soil-table-wrap {
+            max-height: 360px;
+            overflow: auto;
+            border: 1px solid #e6e6e6;
+            border-radius: 4px;
+        }
+        .soil-table-wrap .score-table th {
+            position: sticky;
+            top: 0;
+            background: #f1f4f8;
+            z-index: 1;
+        }
+        .soil-restriction-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85rem;
+        }
+        .soil-restriction-table th,
+        .soil-restriction-table td {
+            padding: 0.35rem 0.5rem;
+            border-bottom: 1px solid #e8e8e8;
+            text-align: left;
+        }
+        @media (max-width: 575px) {
+            .soil-column { width: 96px; flex-basis: 96px; }
+            .soil-depth-axis { height: 280px; }
+            .soil-column-body { height: 280px; }
+        }
+    """
+
+    texture_card_html = """
+        <div class="figure-card">
+            <div class="figure-card-header">
+                <h3>🔺 USDA Soil Texture Triangle</h3>
+            </div>
+            <div class="figure-card-body">
+                <div id="fig-texture" class="figure-container" style="min-height:560px;"></div>
+                <small class="text-muted">
+                    Twelve USDA texture classes (clay at top, sand lower-left, silt lower-right).
+                    Markers are thickness-weighted field averages; choose a field from the
+                    figure dropdown to reveal that field's horizon cloud.
+                </small>
+            </div>
+        </div>
+    """
+
+    soil_card_html = """
+        <div class="figure-card">
+            <div class="figure-card-header">
+                <div class="card-head-flex">
+                    <h3>🧪 SSURGO Soil Detail</h3>
+                    <div class="soil-control">
+                        <label for="soil-field-select">Field</label>
+                        <select id="soil-field-select"></select>
+                        <button id="soil-csv-btn" class="btn btn-sm btn-download" type="button">
+                            ⬇️ Download CSV
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="figure-card-body">
+                <div id="soil-summary" class="soil-summary"></div>
+
+                <div class="row soil-row">
+                    <div class="col-lg-6">
+                        <div class="soil-panel">
+                            <div class="soil-panel-head">
+                                <h4>🗺️ Soil-type map</h4>
+                                <select id="soil-map-metric" aria-label="Soil map color">
+                                    <option value="series">Soil series</option>
+                                    <option value="texture">Texture class</option>
+                                    <option value="drainage">Drainage class</option>
+                                    <option value="clay">Clay %</option>
+                                    <option value="silt">Silt %</option>
+                                    <option value="sand">Sand %</option>
+                                    <option value="om">Organic matter %</option>
+                                    <option value="ph">pH</option>
+                                    <option value="awc">AWC</option>
+                                    <option value="cec">CEC</option>
+                                </select>
+                            </div>
+                            <div id="soil-map" class="soil-map"></div>
+                            <div id="soil-map-legend" class="soil-map-legend"></div>
+                        </div>
+                    </div>
+                    <div class="col-lg-6">
+                        <div class="soil-panel">
+                            <div class="soil-panel-head">
+                                <h4>🕳️ Soil-pit depth profile</h4>
+                                <select id="soil-attr" aria-label="Profile color attribute">
+                                    <option value="clay">Clay %</option>
+                                    <option value="silt">Silt %</option>
+                                    <option value="sand">Sand %</option>
+                                    <option value="om">Organic matter %</option>
+                                    <option value="ph">pH</option>
+                                    <option value="awc">AWC</option>
+                                    <option value="cec">CEC</option>
+                                </select>
+                            </div>
+                            <div id="soil-profile" class="soil-profile"></div>
+                            <div id="soil-profile-legend" class="soil-map-legend"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="soil-panel soil-row">
+                    <h4>📋 Horizon detail</h4>
+                    <div class="soil-table-wrap">
+                        <table id="soil-horizon-table" class="score-table"></table>
+                    </div>
+                </div>
+
+                <div class="soil-panel">
+                    <h4>🚧 Restrictions</h4>
+                    <div id="soil-restrictions"></div>
+                </div>
+
+                <small class="text-muted" style="display:block;margin-top:0.9rem;">
+                    Source: USDA SSURGO map units, components, and horizons joined to field
+                    boundaries. "All fields" shows the farm-wide soil-type map; choose a single
+                    field for the depth profile, horizon table, and CSV. Depth values are inches.
+                </small>
+            </div>
+        </div>
+    """
+
+    soil_script = """
+    <script>
+        const soilDetail = __SOIL_DETAIL_JSON__;
+        const textureColors = __TEXTURE_COLORS_JSON__;
+
+        const SERIES_COLORS = [
+            '#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#76b7b2',
+            '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#86bcb6',
+            '#a0cbe8', '#ffbe7d', '#8cd17d', '#ff9d9a', '#d4a6c8',
+            '#fabfd2', '#bab0ac', '#79706e', '#d37295', '#b6992d'
+        ];
+        const CATEGORICAL_COLORS = [
+            '#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#76b7b2',
+            '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#86bcb6'
+        ];
+        const SOIL_METRICS = {
+            clay: { label: 'Clay', unit: '%', digits: 1 },
+            silt: { label: 'Silt', unit: '%', digits: 1 },
+            sand: { label: 'Sand', unit: '%', digits: 1 },
+            om: { label: 'Organic matter', unit: '%', digits: 2 },
+            ph: { label: 'pH', unit: '', digits: 2 },
+            awc: { label: 'AWC', unit: ' in/in', digits: 2 },
+            cec: { label: 'CEC', unit: '', digits: 1 }
+        };
+
+        const fieldSelect = document.getElementById('soil-field-select');
+        const attrSelect = document.getElementById('soil-attr');
+        const mapMetricSelect = document.getElementById('soil-map-metric');
+
+        // Stable series colors across every field and every map render.
+        const seriesIndex = {};
+        let seriesCount = 0;
+        Object.keys(soilDetail.soil_types).forEach(function(fid) {
+            (soilDetail.soil_types[fid].features || []).forEach(function(feature) {
+                const name = (feature.properties && feature.properties.compname) || 'Unknown';
+                if (seriesIndex[name] === undefined) {
+                    seriesIndex[name] = seriesCount;
+                    seriesCount += 1;
+                }
+            });
+        });
+
+        function seriesColor(name) {
+            const idx = seriesIndex[name] === undefined ? 0 : seriesIndex[name];
+            return SERIES_COLORS[idx % SERIES_COLORS.length];
+        }
+
+        function fmt(value, digits, suffix) {
+            if (value === null || value === undefined || value === '' || isNaN(value)) return '—';
+            return Number(value).toFixed(digits === undefined ? 1 : digits) +
+                (suffix === undefined ? '' : suffix);
+        }
+
+        function escapeHtml(value) {
+            return String(value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function hexToRgb(hex) {
+            const clean = hex.replace('#', '');
+            return [
+                parseInt(clean.substring(0, 2), 16),
+                parseInt(clean.substring(2, 4), 16),
+                parseInt(clean.substring(4, 6), 16)
+            ];
+        }
+
+        function mixColor(low, high, fraction) {
+            const a = hexToRgb(low);
+            const b = hexToRgb(high);
+            const t = Math.max(0, Math.min(1, fraction));
+            const c = a.map(function(channel, i) {
+                return Math.round(channel + (b[i] - channel) * t);
+            });
+            return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+        }
+
+        function blueRamp(t) {
+            return mixColor('#eef5fb', '#1f4e79', t);
+        }
+
+        function brownRamp(t) {
+            return mixColor('#f7f2e8', '#6b3d16', t);
+        }
+
+        function buildFieldSelect() {
+            const options = ['<option value="__all__">All fields (farm)</option>'];
+            soilDetail.order.forEach(function(fid) {
+                options.push('<option value="' + escapeHtml(fid) + '">' + escapeHtml(fid) + '</option>');
+            });
+            fieldSelect.innerHTML = options.join('');
+        }
+
+        function renderSoilSummary(id) {
+            const summary = soilDetail.summaries[id] || {};
+            const stats = [
+                ['Texture', summary.texture || '—'],
+                ['Drainage', summary.drainage || '—'],
+                ['Dominant soil', summary.dominant || '—'],
+                ['Soil types', summary.components == null ? '—' : summary.components],
+                ['Map units', summary.map_units == null ? '—' : summary.map_units],
+                ['Clay', fmt(summary.clay, 1, '%')],
+                ['Silt', fmt(summary.silt, 1, '%')],
+                ['Sand', fmt(summary.sand, 1, '%')],
+                ['Organic matter', fmt(summary.om, 2, '%')],
+                ['pH', fmt(summary.ph, 2)],
+                ['AWC', fmt(summary.awc, 2, ' in/in')],
+                ['CEC', fmt(summary.cec, 1)],
+                ['Restrictions', summary.restrictions == null ? 0 : summary.restrictions]
+            ];
+            document.getElementById('soil-summary').innerHTML = stats.map(function(pair) {
+                return '<div class="soil-stat"><div class="label">' + pair[0] +
+                    '</div><div class="value">' + pair[1] + '</div></div>';
+            }).join('');
+        }
+
+        function featuresFor(id) {
+            const ids = id === '__all__' ? soilDetail.order : [id];
+            let features = [];
+            ids.forEach(function(fid) {
+                const collection = soilDetail.soil_types[fid];
+                if (collection && collection.features) {
+                    features = features.concat(collection.features);
+                }
+            });
+            return features;
+        }
+
+        function eachCoord(geometry, callback) {
+            if (!geometry) return;
+            function walk(node) {
+                if (!Array.isArray(node)) return;
+                if (typeof node[0] === 'number' && typeof node[1] === 'number') {
+                    callback(node);
+                    return;
+                }
+                node.forEach(walk);
+            }
+            walk(geometry.coordinates || []);
+        }
+
+        function renderSoilMap(id) {
+            const metric = mapMetricSelect.value;
+            const features = featuresFor(id);
+            const mapEl = document.getElementById('soil-map');
+            const legendEl = document.getElementById('soil-map-legend');
+
+            if (!features.length) {
+                mapEl.innerHTML = '<p class="soil-empty">No soil polygons available for this field.</p>';
+                legendEl.innerHTML = '';
+                return;
+            }
+
+            let minLon = Infinity, maxLon = -Infinity;
+            let minLat = Infinity, maxLat = -Infinity;
+            features.forEach(function(feature) {
+                eachCoord(feature.geometry, function(coord) {
+                    if (coord[0] < minLon) minLon = coord[0];
+                    if (coord[0] > maxLon) maxLon = coord[0];
+                    if (coord[1] < minLat) minLat = coord[1];
+                    if (coord[1] > maxLat) maxLat = coord[1];
+                });
+            });
+            if (!isFinite(minLon) || !isFinite(minLat)) {
+                mapEl.innerHTML = '<p class="soil-empty">Soil polygon coordinates unavailable.</p>';
+                legendEl.innerHTML = '';
+                return;
+            }
+
+            const W = 640;
+            const H = 380;
+            const PAD = 18;
+            const midLat = (minLat + maxLat) / 2;
+            const lonScale = Math.max(Math.cos(midLat * Math.PI / 180), 0.01);
+            const width = Math.max((maxLon - minLon) * lonScale, 1e-9);
+            const height = Math.max(maxLat - minLat, 1e-9);
+            const scale = Math.min((W - 2 * PAD) / width, (H - 2 * PAD) / height);
+            const offsetX = (W - width * scale) / 2;
+            const offsetY = (H - height * scale) / 2;
+
+            function project(coord) {
+                return [
+                    offsetX + (coord[0] - minLon) * lonScale * scale,
+                    H - (offsetY + (coord[1] - minLat) * scale)
+                ];
+            }
+
+            function pathFor(geometry) {
+                if (!geometry) return '';
+                const polygons = geometry.type === 'Polygon'
+                    ? [geometry.coordinates]
+                    : (geometry.type === 'MultiPolygon' ? geometry.coordinates : []);
+                const parts = [];
+                polygons.forEach(function(polygon) {
+                    (polygon || []).forEach(function(ring) {
+                        if (!ring || ring.length < 3) return;
+                        const points = ring.map(project);
+                        const commands = points.map(function(point, index) {
+                            return (index === 0 ? 'M' : 'L') +
+                                point[0].toFixed(2) + ' ' + point[1].toFixed(2);
+                        });
+                        parts.push(commands.join(' ') + ' Z');
+                    });
+                });
+                return parts.join(' ');
+            }
+
+            const properties = features.map(function(feature) {
+                return feature.properties || {};
+            });
+
+            let colorFor = function() { return '#cccccc'; };
+            let legendHtml = '';
+
+            if (metric === 'series') {
+                const seen = [];
+                properties.forEach(function(props) {
+                    const name = props.compname || 'Unknown';
+                    if (seen.indexOf(name) < 0) seen.push(name);
+                });
+                colorFor = function(props) { return seriesColor(props.compname || 'Unknown'); };
+                legendHtml = seen.map(function(name) {
+                    return '<span class="soil-legend-item"><span class="soil-swatch" style="background:' +
+                        seriesColor(name) + '"></span>' + escapeHtml(name) + '</span>';
+                }).join('');
+            } else if (metric === 'texture') {
+                const seen = [];
+                properties.forEach(function(props) {
+                    const name = props.texture || 'Unknown';
+                    if (seen.indexOf(name) < 0) seen.push(name);
+                });
+                colorFor = function(props) {
+                    return textureColors[props.texture] || '#d5d5d5';
+                };
+                legendHtml = seen.map(function(name) {
+                    const color = textureColors[name] || '#d5d5d5';
+                    return '<span class="soil-legend-item"><span class="soil-swatch" style="background:' +
+                        color + '"></span>' + escapeHtml(name) + '</span>';
+                }).join('');
+            } else if (metric === 'drainage') {
+                const seen = [];
+                properties.forEach(function(props) {
+                    const name = props.drain || 'Unknown';
+                    if (seen.indexOf(name) < 0) seen.push(name);
+                });
+                const mapping = {};
+                seen.forEach(function(name, index) {
+                    mapping[name] = CATEGORICAL_COLORS[index % CATEGORICAL_COLORS.length];
+                });
+                colorFor = function(props) {
+                    return mapping[props.drain || 'Unknown'] || '#cccccc';
+                };
+                legendHtml = seen.map(function(name) {
+                    return '<span class="soil-legend-item"><span class="soil-swatch" style="background:' +
+                        mapping[name] + '"></span>' + escapeHtml(name) + '</span>';
+                }).join('');
+            } else {
+                const values = properties
+                    .map(function(props) { return props[metric]; })
+                    .filter(function(value) { return value !== null && value !== undefined && !isNaN(value); });
+                if (values.length) {
+                    const minValue = Math.min.apply(null, values);
+                    const maxValue = Math.max.apply(null, values);
+                    const span = (maxValue - minValue) || 1;
+                    colorFor = function(props) {
+                        const value = props[metric];
+                        if (value === null || value === undefined || isNaN(value)) return '#d5d5d5';
+                        return blueRamp((value - minValue) / span);
+                    };
+                    const cfg = SOIL_METRICS[metric] || { label: metric, unit: '', digits: 1 };
+                    legendHtml = '<span class="soil-legend-item">' +
+                        '<span class="soil-gradient" style="background:linear-gradient(90deg,#eef5fb,#1f4e79)"></span>' +
+                        '<span>' + cfg.label + ' ' + fmt(minValue, cfg.digits) + cfg.unit +
+                        ' → ' + fmt(maxValue, cfg.digits) + cfg.unit + '</span></span>';
+                } else {
+                    legendHtml = '<span class="soil-empty">No ' + metric + ' values for this view.</span>';
+                }
+            }
+
+            const svgParts = [
+                '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Soil-type map">'
+            ];
+            features.forEach(function(feature) {
+                const props = feature.properties || {};
+                const path = pathFor(feature.geometry);
+                if (!path) return;
+                const fill = colorFor(props);
+                const titleLines = [props.compname || 'Unknown soil'];
+                if (id === '__all__' && props.field_id) titleLines.push('Field ' + props.field_id);
+                if (props.texture) titleLines.push('Texture: ' + props.texture);
+                if (props.share != null) titleLines.push('Share of field: ' + props.share + '%');
+                if (props.clay != null) {
+                    titleLines.push('Clay ' + props.clay + '% · Silt ' + props.silt +
+                        '% · Sand ' + props.sand + '%');
+                }
+                if (props.om != null) titleLines.push('OM ' + props.om + '% · pH ' + props.ph);
+                if (props.awc != null) titleLines.push('AWC ' + props.awc + ' · CEC ' + props.cec);
+                svgParts.push('<path d="' + path + '" fill="' + fill +
+                    '" fill-rule="evenodd" stroke="#ffffff" stroke-width="0.6">' +
+                    '<title>' + escapeHtml(titleLines.join('\\n')) + '</title></path>');
+            });
+            svgParts.push('</svg>');
+            mapEl.innerHTML = svgParts.join('');
+            legendEl.innerHTML = legendHtml;
+        }
+
+        function componentsFor(rows) {
+            const order = [];
+            const mapping = {};
+            rows.forEach(function(row) {
+                const name = row.component || 'Unknown';
+                if (!mapping[name]) {
+                    mapping[name] = [];
+                    order.push(name);
+                }
+                mapping[name].push(row);
+            });
+            return { order: order, mapping: mapping };
+        }
+
+        function renderSoilProfile(id) {
+            const profileEl = document.getElementById('soil-profile');
+            const legendEl = document.getElementById('soil-profile-legend');
+
+            if (id === '__all__') {
+                profileEl.innerHTML = '<p class="soil-empty">Select a single field to view its ' +
+                    'soil-pit depth profile. All-fields view intentionally hides the profile ' +
+                    'because component mixes differ by field.</p>';
+                legendEl.innerHTML = '';
+                return;
+            }
+
+            const rows = soilDetail.horizons[id] || [];
+            if (!rows.length) {
+                profileEl.innerHTML = '<p class="soil-empty">No horizon data for this field.</p>';
+                legendEl.innerHTML = '';
+                return;
+            }
+
+            const metric = attrSelect.value;
+            const cfg = SOIL_METRICS[metric] || { label: metric, unit: '', digits: 1 };
+            const values = rows
+                .map(function(row) { return row[metric]; })
+                .filter(function(value) { return value !== null && value !== undefined && !isNaN(value); });
+            const minValue = values.length ? Math.min.apply(null, values) : 0;
+            const maxValue = values.length ? Math.max.apply(null, values) : 1;
+            const span = (maxValue - minValue) || 1;
+            const maxDepth = Math.max.apply(
+                null,
+                rows.map(function(row) { return row.bottom_in || 0; }).concat([12])
+            );
+
+            const grouped = componentsFor(rows);
+
+            const axis = ['<div class="soil-depth-axis">'];
+            [0, 0.25, 0.5, 0.75, 1].forEach(function(fraction) {
+                axis.push('<div class="soil-depth-tick" style="top:' +
+                    (fraction * 100).toFixed(1) + '%">' +
+                    Math.round(fraction * maxDepth) + '"</div>');
+            });
+            axis.push('</div>');
+
+            const columns = grouped.order.map(function(name) {
+                const componentRows = grouped.mapping[name];
+                const componentPct = componentRows.reduce(function(best, row) {
+                    return Math.max(best, row.component_pct || 0);
+                }, 0);
+                const drainage = componentRows[0].drainage || '';
+
+                const blocks = componentRows.map(function(row) {
+                    const thickness = Math.max(
+                        (row.bottom_in || 0) - (row.top_in || 0),
+                        0
+                    );
+                    const height = Math.max((thickness / maxDepth) * 100, 1.0);
+                    const value = row[metric];
+                    const background = (value === null || value === undefined || isNaN(value))
+                        ? '#cfcfcf'
+                        : brownRamp((value - minValue) / span);
+                    const label = (thickness >= 6 && height >= 7) ? (row.texture || '') : '';
+                    const tooltip = name + ' · ' + row.top_in + '–' + row.bottom_in + ' in\\n' +
+                        (row.texture || '') + '\\n' + cfg.label + ': ' +
+                        (value === null || value === undefined || isNaN(value)
+                            ? '—'
+                            : fmt(value, cfg.digits) + cfg.unit);
+                    return '<div class="soil-hz" style="height:' + height.toFixed(2) +
+                        '%;background:' + background + '" title="' + escapeHtml(tooltip) +
+                        '">' + escapeHtml(label) + '</div>';
+                }).join('');
+
+                return '<div class="soil-column"><div class="soil-column-title">' +
+                    escapeHtml(name) + '<small>' +
+                    (componentPct ? Math.round(componentPct) + '%' : '') +
+                    (drainage ? ' · ' + escapeHtml(drainage) : '') +
+                    '</small></div><div class="soil-column-body">' + blocks + '</div></div>';
+            }).join('');
+
+            profileEl.innerHTML = axis.join('') + '<div class="soil-pit">' + columns + '</div>';
+            legendEl.innerHTML = '<span class="soil-legend-item">' +
+                '<span class="soil-gradient" style="background:linear-gradient(90deg,#f7f2e8,#6b3d16)"></span>' +
+                '<span>' + cfg.label + ' ' + fmt(minValue, cfg.digits) + cfg.unit +
+                ' → ' + fmt(maxValue, cfg.digits) + cfg.unit + '</span></span>' +
+                '<span class="soil-legend-item">Each column is one SSURGO component; ' +
+                'block height is horizon thickness.</span>';
+        }
+
+        function rowsFor(id) {
+            if (id !== '__all__') return soilDetail.horizons[id] || [];
+            let rows = [];
+            soilDetail.order.forEach(function(fid) {
+                rows = rows.concat(soilDetail.horizons[fid] || []);
+            });
+            return rows;
+        }
+
+        function renderHorizonTable(id) {
+            const rows = rowsFor(id);
+            const table = document.getElementById('soil-horizon-table');
+            if (!rows.length) {
+                table.innerHTML = '<tr><td class="soil-empty">No horizon data available.</td></tr>';
+                return;
+            }
+            const showField = id === '__all__';
+            const headers = (showField ? ['Field'] : []).concat([
+                'Component', 'Map unit', 'Top (in)', 'Bottom (in)', 'Thickness (in)',
+                'Texture', 'Clay %', 'Silt %', 'Sand %', 'OM %', 'pH', 'AWC', 'CEC', 'BD'
+            ]);
+            let html = '<thead><tr>' + headers.map(function(header) {
+                return '<th>' + header + '</th>';
+            }).join('') + '</tr></thead><tbody>';
+
+            rows.forEach(function(row) {
+                const cells = (showField ? [row.field_id || ''] : []).concat([
+                    row.component || '',
+                    row.map_unit || '',
+                    fmt(row.top_in, 0),
+                    fmt(row.bottom_in, 0),
+                    fmt(row.thickness_in, 0),
+                    row.texture || '',
+                    fmt(row.clay, 1),
+                    fmt(row.silt, 1),
+                    fmt(row.sand, 1),
+                    fmt(row.om, 2),
+                    fmt(row.ph, 2),
+                    fmt(row.awc, 2),
+                    fmt(row.cec, 1),
+                    fmt(row.bd, 2)
+                ]);
+                html += '<tr>' + cells.map(function(cell) {
+                    return '<td>' + escapeHtml(cell) + '</td>';
+                }).join('') + '</tr>';
+            });
+            table.innerHTML = html + '</tbody>';
+        }
+
+        function renderRestrictions(id) {
+            const ids = id === '__all__' ? soilDetail.order : [id];
+            let rows = [];
+            ids.forEach(function(fid) {
+                rows = rows.concat(soilDetail.restrictions[fid] || []);
+            });
+            const el = document.getElementById('soil-restrictions');
+
+            if (!rows.length) {
+                el.innerHTML = '<p class="soil-empty" style="padding:0;">No restrictive features ' +
+                    'are recorded in SSURGO for this ' + (id === '__all__' ? 'farm' : 'field') +
+                    '. Continue normal rooting-depth scouting.</p>';
+                return;
+            }
+
+            const showField = id === '__all__';
+            let html = '<table class="soil-restriction-table"><thead><tr>' +
+                (showField ? '<th>Field</th>' : '') +
+                '<th>Component</th><th>Restriction</th><th>Depth (in)</th>' +
+                '<th>Hardness</th></tr></thead><tbody>';
+            rows.forEach(function(row) {
+                html += '<tr>' +
+                    (showField ? '<td>' + escapeHtml(row.field_id) + '</td>' : '') +
+                    '<td>' + escapeHtml(row.component) + '</td>' +
+                    '<td>' + escapeHtml(row.kind) + '</td>' +
+                    '<td>' + fmt(row.top_in, 0) + '–' + fmt(row.bottom_in, 0) + '</td>' +
+                    '<td>' + escapeHtml(row.hardness) + '</td></tr>';
+            });
+            el.innerHTML = html + '</tbody></table>';
+        }
+
+        function csvEscape(value) {
+            if (value === null || value === undefined) return '';
+            const text = String(value);
+            if (/[",\\n]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
+            return text;
+        }
+
+        function downloadSoilCsv() {
+            const id = fieldSelect.value;
+            const header = [
+                'field_id', 'component', 'map_unit', 'component_pct', 'drainage',
+                'top_in', 'bottom_in', 'thickness_in', 'texture', 'clay_pct',
+                'silt_pct', 'sand_pct', 'om_pct', 'ph', 'awc', 'cec', 'bulk_density'
+            ];
+            const lines = [header.join(',')];
+            const ids = id === '__all__' ? soilDetail.order : [id];
+            ids.forEach(function(fid) {
+                (soilDetail.horizons[fid] || []).forEach(function(row) {
+                    lines.push([
+                        fid, row.component, row.map_unit, row.component_pct, row.drainage,
+                        row.top_in, row.bottom_in, row.thickness_in, row.texture, row.clay,
+                        row.silt, row.sand, row.om, row.ph, row.awc, row.cec, row.bd
+                    ].map(csvEscape).join(','));
+                });
+            });
+            const blob = new Blob([lines.join('\\n')], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'ssurgo_horizons_' +
+                (id === '__all__' ? 'all_fields' : id) + '.csv';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+        }
+
+        function updateSoilDetail() {
+            const id = fieldSelect.value;
+            renderSoilSummary(id);
+            renderSoilMap(id);
+            renderSoilProfile(id);
+            renderHorizonTable(id);
+            renderRestrictions(id);
+        }
+
+        buildFieldSelect();
+        fieldSelect.addEventListener('change', updateSoilDetail);
+        mapMetricSelect.addEventListener('change', function() {
+            renderSoilMap(fieldSelect.value);
+        });
+        attrSelect.addEventListener('change', function() {
+            renderSoilProfile(fieldSelect.value);
+        });
+        document.getElementById('soil-csv-btn').addEventListener('click', downloadSoilCsv);
+        updateSoilDetail();
+    </script>
+    """
+
+    soil_script = soil_script.replace("__SOIL_DETAIL_JSON__", soil_detail_js)
+    soil_script = soil_script.replace("__TEXTURE_COLORS_JSON__", json.dumps(TEXTURE_CLASS_COLORS))
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Row Crop Intelligence Dashboard - {grower_label}</title>
+    <style>
+        *, *::before, *::after {{ box-sizing: border-box; }}
+
+        :root {{
+            --primary-color: #2c5aa0;
+            --secondary-color: #d4a574;
+            --success-color: #27ae60;
+            --warning-color: #e8882a;
+            --danger-color: #c0392b;
+            --light-bg: #f8f9fa;
+        }}
+
+        body {{
+            margin: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--light-bg);
+            color: #333;
+        }}
+
+        /* ----- Minimal grid / utility classes (replaces Bootstrap) ----- */
+        .container-lg {{
+            width: 100%;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 0 1rem;
+        }}
+
+        .row {{
+            display: flex;
+            flex-wrap: wrap;
+            margin: 0 -0.75rem;
+        }}
+
+        .row > [class*="col-"] {{
+            width: 100%;
+            padding: 0 0.75rem;
+        }}
+
+        @media (min-width: 992px) {{
+            .col-lg-6 {{ width: 50%; }}
+        }}
+
+        .text-muted {{ color: #6c757d; }}
+        .no-print {{ }}
+
+        /* ----- Navigation / buttons ----- */
+        .navbar {{
+            background: linear-gradient(135deg, var(--primary-color) 0%, #1e3a5f 100%);
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            color: #fff;
+            padding: 0.6rem 0;
+        }}
+
+        .navbar .container-lg {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+        }}
+
+        .navbar-brand {{
+            font-weight: 700;
+            font-size: 1.3rem;
+            letter-spacing: 0.5px;
+            color: #fff;
+        }}
+
+        .btn {{
+            display: inline-block;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: inherit;
+        }}
+
+        .btn-light {{ background: #fff; color: #111; }}
+        .btn-sm {{ padding: 0.35rem 0.7rem; font-size: 0.85rem; }}
+
+        /* ----- Header ----- */
+        .header {{
+            background: linear-gradient(135deg, var(--primary-color) 0%, #1e3a5f 100%);
+            color: white;
+            padding: 2rem 0;
+            margin-bottom: 2rem;
+            border-bottom: 4px solid var(--secondary-color);
+        }}
+
+        .header h1 {{
+            font-weight: 700;
+            margin: 0 0 0.5rem 0;
+            font-size: 2rem;
+        }}
+
+        .header .subtitle {{ font-size: 1.1rem; opacity: 0.9; }}
+
+        /* ----- Figure cards ----- */
+        .figure-card {{
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+            padding: 0;
+            margin-bottom: 2rem;
+            overflow: hidden;
+            transition: transform 0.3s, box-shadow 0.3s;
+        }}
+
+        .figure-card:hover {{
+            transform: translateY(-2px);
+            box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+        }}
+
+        .figure-card-header {{
+            background: linear-gradient(135deg, var(--primary-color) 0%, #1e3a5f 100%);
+            color: white;
+            padding: 1rem 1.5rem;
+            border-bottom: 3px solid var(--secondary-color);
+        }}
+
+        .figure-card-header h3 {{
+            margin: 0;
+            font-size: 1.2rem;
+            font-weight: 600;
+        }}
+
+        .figure-card-body {{ padding: 1.5rem; }}
+
+        .figure-container {{
+            width: 100%;
+            min-height: 400px;
+            background: white;
+        }}
+
+        .figure-fallback {{
+            padding: 2rem;
+            color: #888;
+            text-align: center;
+        }}
+
+        /* ----- Narrative blocks ----- */
+        .narrative-section {{
+            background: white;
+            border-radius: 8px;
+            padding: 2rem;
+            margin-bottom: 2rem;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+            border-left: 4px solid var(--secondary-color);
+        }}
+
+        .narrative-section h3 {{
+            color: var(--primary-color);
+            font-weight: 600;
+            margin: 0 0 1rem 0;
+            font-size: 1.3rem;
+        }}
+
+        .narrative-section p {{ line-height: 1.6; margin: 0.5rem 0; }}
+
+        .field-item {{
+            padding: 1rem;
+            border-left: 3px solid var(--primary-color);
+            background-color: var(--light-bg);
+            margin-bottom: 0.8rem;
+            border-radius: 4px;
+        }}
+
+        .field-item strong {{ color: var(--primary-color); }}
+
+        .caveat-box {{
+            background-color: #fff3cd;
+            border: 1px solid #ffc107;
+            border-radius: 4px;
+            padding: 1rem;
+            margin-top: 1rem;
+        }}
+
+        .caveat-box p {{ margin: 0.5rem 0; font-size: 0.9rem; }}
+
+        .caveat-box p:before {{ content: "\\26A0  "; font-weight: 600; }}
+
+        /* ----- Tables ----- */
+        .score-table {{
+            width: 100%;
+            font-size: 0.9rem;
+            border-collapse: collapse;
+        }}
+
+        .score-table thead {{ background-color: var(--light-bg); }}
+
+        .score-table th {{
+            font-weight: 600;
+            color: var(--primary-color);
+            border-bottom: 2px solid var(--secondary-color);
+            padding: 0.75rem;
+            text-align: left;
+        }}
+
+        .score-table td {{
+            padding: 0.6rem 0.75rem;
+            border-bottom: 1px solid #e0e0e0;
+        }}
+
+        /* ----- Footer ----- */
+        .footer {{
+            background-color: #f0f0f0;
+            border-top: 1px solid #ddd;
+            padding: 2rem 0;
+            margin-top: 3rem;
+            text-align: center;
+            font-size: 0.9rem;
+            color: #666;
+        }}
+
+        @media (max-width: 768px) {{
+            .header h1 {{ font-size: 1.5rem; }}
+            .figure-container {{ min-height: 300px; }}
+            .score-table {{ font-size: 0.8rem; }}
+            .score-table th, .score-table td {{ padding: 0.4rem; }}
+        }}
+
+        @media print {{
+            .no-print {{ display: none; }}
+        }}
+
+        {extra_css}
+    </style>
+</head>
+<body>
+    <!-- Navigation -->
+    <nav class="navbar">
+        <div class="container-lg">
+            <span class="navbar-brand">🌿 Row Crop Intelligence</span>
+            <button class="btn btn-sm btn-light no-print" onclick="window.print()">
+                ⬇️ Export PDF
+            </button>
+        </div>
+    </nav>
+
+    <!-- Header -->
+    <div class="header">
+        <div class="container-lg">
+            <h1>{grower_label}</h1>
+            <div class="subtitle">
+                📍 {region_label}
+                &nbsp;|&nbsp; 🗄️ {len(ctx.fields)} field(s)
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="container-lg" style="padding-bottom: 2rem;">
+
+        <!-- Summary Narrative -->
+        {narrative_html}
+
+        <!-- Figure Grid (2x2 responsive) -->
+        <div class="row">
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>📈 NDVI Variability</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        <div id="fig-ndvi" class="figure-container"></div>
+                        <small class="text-muted">
+                            Field-by-year vegetation index showing crop-adjusted means.
+                            Low NDVI or high variability may indicate stress or management differences.
+                        </small>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>🌧️ Climate Context</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        <div id="fig-climate" class="figure-container"></div>
+                        <small class="text-muted">
+                            Farm-level weather: growing-season precipitation, GDD units
+                            (heat for maturity), and extreme-temperature days. Weather is
+                            uniform across fields in this demo and shown for context only.
+                        </small>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row">
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>🗺️ Field Map</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        <div id="fig-map" class="figure-container"></div>
+                        <small class="text-muted">
+                            Offline field map (no map tiles). Use the dropdown in the
+                            figure to switch between Risk Index and Soil Health.
+                        </small>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>🗂️ Soil Comparison</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        <div id="fig-soil" class="figure-container"></div>
+                        <small class="text-muted">
+                            Soil component contributions: organic matter, CEC, available water,
+                            drainage class, pH, and erosion risk. Stacked by field.
+                        </small>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- USDA texture triangle (full width) -->
+        {texture_card_html}
+
+        <!-- SSURGO soil detail (full width) -->
+        {soil_card_html}
+
+        <!-- Scores Tables -->
+        <div class="row">
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>🌱 Soil Health Scores</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        {soil_table_html}
+                        <div class="caveat-box">
+                            <p>Scores are based on USDA SSURGO soil survey data, within-grower relative ranking.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>⚠️ Field Risk Index</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        {risk_table_html}
+                        <div class="caveat-box">
+                            <p>Risk combines NDVI stress, soil constraints, and rotation diversity.
+                            Higher score = more attention needed.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+        <div class="container-lg">
+            <p><strong>Row Crop Intelligence Dashboard</strong> |
+            Generated for decision-support planning only.
+            Ground-truth with field scouting and professional agronomic advice before action.</p>
+            <p style="margin-top: 1rem; font-size: 0.85rem;">
+                Data sources: USDA SSURGO (soil), Sentinel-2 &amp; Landsat (satellite),
+                NASA POWER (weather). This report is fully self-contained and works offline.
+            </p>
+        </div>
+    </div>
+
+    <!-- Inlined Plotly.js (no CDN) -->
+    <script>{plotly_js}</script>
+
+    <!-- Figure rendering -->
+    <script>
+        const figuresData = {figures_js};
+
+        function renderFigure(name, elementId) {{
+            const el = document.getElementById(elementId);
+            const fig = figuresData[name];
+            if (fig && fig.data && fig.data.length) {{
+                Plotly.newPlot(el, fig.data, fig.layout, {{responsive: true, displayModeBar: true}});
+            }} else {{
+                el.innerHTML = '<p class="figure-fallback">Figure unavailable for this grower.</p>';
+            }}
+        }}
+
+        renderFigure('ndvi', 'fig-ndvi');
+        renderFigure('climate', 'fig-climate');
+        renderFigure('field_map', 'fig-map');
+        renderFigure('soil', 'fig-soil');
+        renderFigure('texture', 'fig-texture');
+
+        window.addEventListener('resize', () => {{
+            ['fig-ndvi', 'fig-climate', 'fig-map', 'fig-soil', 'fig-texture'].forEach(id => {{
+                const el = document.getElementById(id);
+                if (el && el.data) Plotly.Plots.resize(id);
+            }});
+        }});
+    </script>
+
+    {soil_script}
+</body>
+</html>
+"""
+
+    return html
+
+
+def _dataframe_to_html(df: pd.DataFrame, title: str) -> str:
+    """Convert DataFrame to responsive HTML table."""
+    if df is None or df.empty:
+        return f"<p>No {title.lower()} available</p>"
+
+    # Round numeric columns
+    df_display = df.copy()
+    for col in df_display.select_dtypes(include=["float64", "float32"]).columns:
+        df_display[col] = df_display[col].round(2)
+
+    return df_display.to_html(
+        classes="score-table",
+        index=False,
+        border=0,
+        justify="left",
+        escape=False,
+    )
+
+
+def _build_narrative_html(narrative: dict) -> str:
+    """Build narrative interpretation blocks as HTML."""
+    summary = narrative.get("summary") or "This dashboard summarizes field-level variability in soil, weather, vegetation, and risk."
+
+    html = f"""
+    <div class="narrative-section">
+        <h3>📘 Dashboard Overview</h3>
+        <p>{summary}</p>
+    </div>
+    """
+
+    # Top risk fields
+    if narrative.get("top_risk_fields"):
+        html += """
+        <div class="narrative-section">
+            <h3>⚠️ Top Risk Fields</h3>
+            <p>Fields requiring the most attention based on NDVI stress and inherent constraints:</p>
+        """
+        for field in narrative["top_risk_fields"]:
+            html += f"""
+            <div class="field-item">
+                <strong>{field['field_id']}</strong> (Risk Score: {field['risk_score']}/100)
+                <br>
+                <small>{field.get('reason', 'High risk')}</small>
+            </div>
+            """
+        html += "</div>"
+
+    # Soil opportunities
+    if narrative.get("soil_opportunities"):
+        html += """
+        <div class="narrative-section">
+            <h3>🌿 Soil Amendment Opportunities</h3>
+            <p>Fields where soil improvement may increase productivity:</p>
+        """
+        for field in narrative["soil_opportunities"]:
+            html += f"""
+            <div class="field-item">
+                <strong>{field['field_id']}</strong> (Soil Score: {field['score']}/100)
+                <br>
+                <small>{field.get('recommendation', 'Consider soil testing')}</small>
+            </div>
+            """
+        html += "</div>"
+
+    # Next actions
+    if narrative.get("next_actions"):
+        html += """
+        <div class="narrative-section">
+            <h3>✅ Recommended Next Steps</h3>
+            <ul>
+        """
+        for action in narrative["next_actions"]:
+            html += f"<li>{action}</li>"
+        html += """
+            </ul>
+        </div>
+        """
+
+    # Caveats
+    if narrative.get("caveats"):
+        html += """
+        <div class="caveat-box" style="background-color: #f0f8ff; border-color: #2c5aa0;">
+            <h4 style="color: #2c5aa0; margin-top: 0;">Important Limitations &amp; Disclaimers</h4>
+        """
+        for caveat in narrative["caveats"]:
+            html += f"<p>{caveat}</p>"
+        html += "</div>"
+
+    return html
