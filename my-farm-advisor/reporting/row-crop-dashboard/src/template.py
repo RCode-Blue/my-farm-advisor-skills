@@ -573,8 +573,8 @@ def render_html(
                 <div id="fig-texture" class="figure-container" style="min-height:560px;"></div>
                 <small class="text-muted">
                     Twelve USDA texture classes (clay at top, sand lower-left, silt lower-right).
-                    Markers are thickness-weighted field averages; choose a field from the
-                    figure dropdown to reveal that field's horizon cloud.
+                    The default view shows one thickness-weighted farm average; choose a field
+                    from the figure dropdown to isolate its horizon cloud and average.
                 </small>
             </div>
         </div>

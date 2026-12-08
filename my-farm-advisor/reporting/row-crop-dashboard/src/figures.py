@@ -503,8 +503,9 @@ def fig_texture_triangle(
     """
     USDA soil texture triangle with 12 pastel class polygons.
 
-    Shows every field's weighted-average texture position. A figure dropdown
-    switches to an individual field to reveal its horizon cloud.
+    The all-fields view shows one farm-wide average marker. Selecting an
+    individual field hides every other field and reveals only that field's
+    horizon cloud plus its weighted-average position.
 
     Returns:
         Plotly Figure or None if texture data missing
@@ -619,7 +620,33 @@ def fig_texture_triangle(
 
     static_count = len(fig.data)
 
-    # --- Field averages + per-field horizon clouds -----------------------------
+    # --- Farm-wide average marker (all-fields view) ----------------------------
+    farm_avg = _visible_texture_average(texture_points)
+    fig.add_trace(
+        go.Scatter(
+            x=[ternary_to_xy(farm_avg["clay"], farm_avg["silt"])[0]],
+            y=[ternary_to_xy(farm_avg["clay"], farm_avg["silt"])[1]],
+            mode="markers+text",
+            marker=dict(
+                size=17,
+                color="#1e3a5f",
+                line=dict(color="#ffffff", width=1.8),
+            ),
+            text=["All fields"],
+            textposition="top center",
+            textfont=dict(size=10, color="#1e3a5f"),
+            name="All fields average",
+            showlegend=False,
+            hovertemplate=(
+                f"<b>All fields average</b><br>Clay: {farm_avg['clay']:.1f}%"
+                f"  Silt: {farm_avg['silt']:.1f}%  Sand: {farm_avg['sand']:.1f}%"
+                "<extra></extra>"
+            ),
+        )
+    )
+    static_count += 1
+
+    # --- Per-field horizon clouds and averages ---------------------------------
     field_order = []
     if soil_scores is not None and not soil_scores.empty:
         field_order = list(soil_scores["field_id"])
@@ -686,18 +713,19 @@ def fig_texture_triangle(
     buttons = []
     all_visible = [True] * static_count
     for _ in field_order:
-        all_visible += [False, True]
+        all_visible += [False, False]
     buttons.append(
         dict(
-            label="All fields (averages)",
+            label="All fields (average)",
             method="update",
             args=[{"visible": all_visible}],
         )
     )
     for i, field_id in enumerate(field_order):
-        visible = [True] * static_count
+        # Hide the farm-wide average; show only this field's cloud + average.
+        visible = [True] * (static_count - 1) + [False]
         for j in range(len(field_order)):
-            visible += [j == i, True]
+            visible += [j == i, j == i]
         buttons.append(
             dict(
                 label=field_id,
@@ -707,7 +735,7 @@ def fig_texture_triangle(
         )
 
     fig.update_layout(
-        title="USDA Soil Texture Triangle (field averages)",
+        title="USDA Soil Texture Triangle",
         height=560,
         margin=dict(t=90, l=10, r=10, b=30),
         xaxis=dict(visible=False, range=[-0.1, 1.1], fixedrange=True),

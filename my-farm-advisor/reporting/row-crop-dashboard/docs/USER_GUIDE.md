@@ -272,13 +272,14 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - The canonical 12-class USDA texture triangle
 - Clay at the top vertex, sand at the lower-left, silt at the lower-right
 - Pastel class polygons (Clay, Silty Clay, Loam, Silt Loam, Sand, etc.)
-- One thickness-weighted average marker per field, labeled with the field ID
-- A figure dropdown: "All fields (averages)" or a single field
+- A figure dropdown: "All fields (average)" or a single field
+- All-fields view: one farm-wide average marker (no per-field clutter)
+- Single-field view: only that field's horizon cloud plus its average marker
 
 **How to interpret:**
-- Marker position is the field's average clay/silt/sand balance
-- Choosing a single field adds that field's horizon cloud:
-  - Tight cluster = uniform texture across map units
+- The all-fields marker is the farm-wide average texture balance
+- Choosing a single field isolates that field:
+  - Tight horizon cluster = uniform texture across map units
   - Wide spread = variable soils within the field (zone management candidate)
 - Texture controls water holding, drainage, crusting, and tillage timing
 

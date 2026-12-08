@@ -297,11 +297,12 @@ Both scores include:
 **What it shows:**
 - Canonical 12-class USDA texture triangle (clay top, sand lower-left, silt lower-right)
 - Pastel class polygons with class labels
-- One weighted-average marker per field, labeled with the field ID
-- Figure dropdown: "All fields" or a single field (reveals that field's horizon cloud)
+- Figure dropdown: "All fields (average)" or a single field
+- All-fields view shows one farm-wide average marker
+- Single-field view shows only that field's horizon cloud and average
 
 **How to interpret:**
-- Marker position gives the field's average clay/silt/sand balance
+- The all-fields marker gives the farm-wide average clay/silt/sand balance
 - Tight horizon clouds indicate uniform texture; spread indicates variable map units
 - Classes drive water-holding, drainage, and tillage decisions
 
