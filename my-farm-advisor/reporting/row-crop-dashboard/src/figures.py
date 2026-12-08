@@ -116,7 +116,8 @@ def fig_ndvi_variability(
     fig = make_subplots(
         rows=1, cols=2,
         specs=[[{"type": "heatmap"}, {"type": "bar"}]],
-        column_widths=[0.65, 0.35]
+        column_widths=[0.65, 0.35],
+        horizontal_spacing=0.14,
     )
 
     # Left: heatmap
@@ -129,7 +130,14 @@ def fig_ndvi_variability(
             textfont=dict(size=10),
             colorscale="YlGn",
             showscale=True,
-            colorbar=dict(x=0.45, len=0.5, title="Mean<br>NDVI"),
+            colorbar=dict(
+                x=0.575,
+                xanchor="left",
+                len=0.85,
+                thickness=12,
+                title=dict(text="Mean NDVI", side="top"),
+                tickfont=dict(size=9),
+            ),
             hovertemplate="%{y} %{x}: %{z:.3f} (%{text})<extra></extra>",
             name="",
         ),
@@ -171,16 +179,6 @@ def fig_ndvi_variability(
         title="NDVI Variability by Field and Season (2021–2025)",
         height=400 + len(field_ids) * 15,
         showlegend=False,
-    )
-
-    # Add caveat
-    caveat = "Corn/Soybean season counts vary by field; <3 seasons flagged as low-confidence."
-    fig.add_annotation(
-        text=caveat,
-        xref="paper", yref="paper",
-        x=0.5, y=-0.12,
-        showarrow=False,
-        font=dict(size=10, color="gray")
     )
 
     return fig
@@ -268,16 +266,6 @@ def fig_climate_context(
         yaxis2=dict(title=f"GDD ({gdd_unit}) / Heat Days", overlaying="y", side="right"),
         hovermode="x unified",
         height=450,
-    )
-
-    # Add caveat
-    caveat = "Farm-level climate is uniform across all fields; not a field-level risk driver."
-    fig.add_annotation(
-        text=caveat,
-        xref="paper", yref="paper",
-        x=0.5, y=-0.15,
-        showarrow=False,
-        font=dict(size=10, color="gray")
     )
 
     return fig

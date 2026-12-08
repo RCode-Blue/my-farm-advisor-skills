@@ -1491,7 +1491,9 @@ def render_html(
                         <div id="fig-ndvi" class="figure-container"></div>
                         <small class="text-muted">
                             Field-by-year vegetation index showing crop-adjusted means.
-                            Low NDVI or high variability may indicate stress or management differences.
+                            Low NDVI or high variability may indicate stress or management
+                            differences. Corn/Soybean season counts vary by field; fewer than
+                            three seasons is low-confidence.
                         </small>
                     </div>
                 </div>
@@ -1507,7 +1509,8 @@ def render_html(
                         <small class="text-muted">
                             Farm-level weather: growing-season precipitation, GDD units
                             (heat for maturity), and extreme-temperature days. Weather is
-                            uniform across fields in this demo and shown for context only.
+                            uniform across fields in this demo and shown for context only;
+                            it is not a field-level risk driver.
                         </small>
                     </div>
                 </div>
