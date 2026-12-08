@@ -297,13 +297,15 @@ Both scores include:
 **What it shows:**
 - Canonical 12-class USDA texture triangle (clay top, sand lower-left, silt lower-right)
 - Pastel class polygons with class labels
-- Figure dropdown: "All fields (average)" or a single field
-- All-fields view shows one farm-wide average marker
-- Single-field view shows only that field's horizon cloud and average
+- Depth dropdown: Topsoil (0–6 in), Root zone (0–24 in, default), Full profile
+- Field dropdown: "All fields (average)" or a single field
+- One aggregate marker per selection, weighted by component share × horizon
+  thickness inside the depth window
 
 **How to interpret:**
-- The all-fields marker gives the farm-wide average clay/silt/sand balance
-- Tight horizon clouds indicate uniform texture; spread indicates variable map units
+- The all-fields marker gives the farm-wide weighted clay/silt/sand balance
+- Switching depth windows shows whether the root zone differs from the full profile
+- Hover reports texture class, fractions, and contributing horizons/components
 - Classes drive water-holding, drainage, and tillage decisions
 
 ### 6. SSURGO Soil Detail (Full Width)

@@ -135,18 +135,24 @@ for grower in test_growers:
     else:
         print(f"⚠ Fig 4 (Soil bars): skipped (no data)")
 
-    fig5 = fig_texture_triangle(soil_scores, texture)
+    horizons = load_soil_horizons(ctx)
+    fig5 = fig_texture_triangle(soil_scores, texture, horizons)
     if fig5:
         figs.append(("Texture Triangle", fig5))
         json_str = fig5.to_json()
         if 'http' in json_str.lower():
             print(f"✗ Texture figure contains URLs")
             sys.exit(1)
-        print(f"✓ Fig 5 (Texture): {len(json_str)//1024} KB (12 USDA classes)")
+        detail = fig5.layout.meta.get("textureDetail", {})
+        windows = detail.get("windows", [])
+        if len(windows) != 3 or not detail.get("all", {}).get("root"):
+            print(f"✗ Texture depth aggregates missing")
+            sys.exit(1)
+        print(f"✓ Fig 5 (Texture): {len(json_str)//1024} KB "
+              f"(12 USDA classes, {len(windows)} depth windows)")
     else:
         print(f"⚠ Fig 5 (Texture): skipped (no data)")
 
-    horizons = load_soil_horizons(ctx)
     restrictions = load_soil_restrictions(ctx)
     soil_types = load_soil_types(ctx)
     if horizons is None or horizons.empty:

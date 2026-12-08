@@ -567,14 +567,22 @@ def render_html(
     texture_card_html = """
         <div class="figure-card">
             <div class="figure-card-header">
-                <h3>🔺 USDA Soil Texture Triangle</h3>
+                <div class="card-head-flex">
+                    <h3>🔺 USDA Soil Texture Triangle</h3>
+                    <div class="soil-control">
+                        <label for="texture-depth-select">Depth</label>
+                        <select id="texture-depth-select"></select>
+                        <label for="texture-field-select">Field</label>
+                        <select id="texture-field-select"></select>
+                    </div>
+                </div>
             </div>
             <div class="figure-card-body">
                 <div id="fig-texture" class="figure-container" style="min-height:560px;"></div>
                 <small class="text-muted">
                     Twelve USDA texture classes (clay at top, sand lower-left, silt lower-right).
-                    The default view shows one thickness-weighted farm average; choose a field
-                    from the figure dropdown to isolate its horizon cloud and average.
+                    One marker shows the thickness-weighted aggregate for the chosen depth window
+                    and field; component share (comppct_r) is applied to every horizon.
                 </small>
             </div>
         </div>
@@ -1613,6 +1621,79 @@ def render_html(
         renderFigure('field_map', 'fig-map');
         renderFigure('soil', 'fig-soil');
         renderFigure('texture', 'fig-texture');
+
+        function initTextureControls() {{
+            const depthSelect = document.getElementById('texture-depth-select');
+            const fieldSelect = document.getElementById('texture-field-select');
+            const plotEl = document.getElementById('fig-texture');
+            const fig = figuresData.texture;
+            const detail = fig && fig.layout && fig.layout.meta
+                ? fig.layout.meta.textureDetail
+                : null;
+            if (!depthSelect || !fieldSelect || !plotEl || !detail) return;
+
+            detail.windows.forEach(window => {{
+                const option = document.createElement('option');
+                option.value = window.key;
+                option.textContent = window.label;
+                if (window.key === detail.default_window) option.selected = true;
+                depthSelect.appendChild(option);
+            }});
+
+            const allOption = document.createElement('option');
+            allOption.value = '__all__';
+            allOption.textContent = 'All fields (average)';
+            fieldSelect.appendChild(allOption);
+            detail.order.forEach(fieldId => {{
+                const option = document.createElement('option');
+                option.value = fieldId;
+                option.textContent = fieldId;
+                fieldSelect.appendChild(option);
+            }});
+
+            function updateTextureSample() {{
+                const windowKey = depthSelect.value;
+                const fieldId = fieldSelect.value;
+                const spec = detail.windows.find(w => w.key === windowKey)
+                    || detail.windows[0];
+                const bucket = fieldId === '__all__'
+                    ? detail.all
+                    : (detail.fields[fieldId] || {{}});
+                const aggregate = bucket[windowKey];
+                const traceIndex = plotEl.data.findIndex(
+                    trace => trace.name === 'Texture sample'
+                );
+                if (!aggregate || traceIndex < 0) return;
+
+                const x = aggregate.silt / 100 + 0.5 * aggregate.clay / 100;
+                const y = Math.sqrt(3) / 2 * aggregate.clay / 100;
+                const label = fieldId === '__all__' ? 'All fields' : fieldId;
+                const color = fieldId === '__all__'
+                    ? '#1e3a5f'
+                    : (detail.colors[fieldId] || '#1e3a5f');
+                const hover = '<b>' + label + '</b><br>' + spec.label + '<br>'
+                    + aggregate.texture_class + '<br>Clay: '
+                    + aggregate.clay.toFixed(1) + '%  Silt: '
+                    + aggregate.silt.toFixed(1) + '%  Sand: '
+                    + aggregate.sand.toFixed(1) + '%<br>'
+                    + aggregate.horizons + ' horizons · '
+                    + aggregate.components + ' components<extra></extra>';
+
+                Plotly.restyle(plotEl, {{
+                    x: [[x]],
+                    y: [[y]],
+                    text: [[label]],
+                    'marker.color': [color],
+                    hovertemplate: [hover]
+                }}, [traceIndex]);
+            }}
+
+            depthSelect.addEventListener('change', updateTextureSample);
+            fieldSelect.addEventListener('change', updateTextureSample);
+            updateTextureSample();
+        }}
+
+        initTextureControls();
 
         window.addEventListener('resize', () => {{
             ['fig-ndvi', 'fig-climate', 'fig-map', 'fig-soil', 'fig-texture'].forEach(id => {{

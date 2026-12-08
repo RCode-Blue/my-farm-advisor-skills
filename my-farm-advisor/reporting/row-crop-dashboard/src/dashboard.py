@@ -123,7 +123,9 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
         "soil": fig_soil_comparison(
             ctx.fields, soil_health_scores
         ),
-        "texture": fig_texture_triangle(soil_health_scores, texture_data),
+        "texture": fig_texture_triangle(
+            soil_health_scores, texture_data, soil_horizons
+        ),
     }
 
     # Build narrative (interpretation blocks)

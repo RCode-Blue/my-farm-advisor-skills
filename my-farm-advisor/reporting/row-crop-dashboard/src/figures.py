@@ -473,39 +473,147 @@ def fig_soil_comparison(
     return fig
 
 
-def _visible_texture_average(sub: pd.DataFrame) -> dict:
-    """Thickness/component weighted average composition for one field."""
-    if "comppct_r" in sub.columns and sub["comppct_r"].notna().any():
-        weights = sub["comppct_r"].fillna(sub["comppct_r"].mean())
-        wsum = weights.sum()
-    else:
-        weights, wsum = None, 0.0
+TEXTURE_FIELD_PALETTE = [
+    "#e6194B", "#3cb44b", "#4363d8", "#f58231", "#911eb4",
+    "#42d4f4", "#f032e6", "#9A6324", "#469990", "#808000",
+    "#000075", "#800000",
+]
 
-    if weights is not None and wsum > 0:
-        clay = float((sub["clay"] * weights).sum() / wsum)
-        sand = float((sub["sand"] * weights).sum() / wsum)
-        silt = float((sub["silt"] * weights).sum() / wsum)
-    else:
-        clay = float(sub["clay"].mean())
-        sand = float(sub["sand"].mean())
-        silt = float(sub["silt"].mean())
+TEXTURE_DEPTH_WINDOWS = (
+    {"key": "topsoil", "label": "Topsoil (0–6 in)", "max_in": 6.0},
+    {"key": "root", "label": "Root zone (0–24 in)", "max_in": 24.0},
+    {"key": "profile", "label": "Full profile", "max_in": None},
+)
 
+
+def _texture_aggregate(
+    sub: Optional[pd.DataFrame], depth_max: Optional[float]
+) -> Optional[dict]:
+    """
+    Thickness-weighted texture composition for a horizon slice.
+
+    Each horizon is weighted by component share (comppct_r) times the
+    horizon thickness that falls inside the requested depth window.
+    """
+    if sub is None or sub.empty:
+        return None
+    df = sub.dropna(subset=["clay", "silt", "sand"])
+    if df.empty:
+        return None
+
+    top = df["top_in"].clip(lower=0)
+    if depth_max is None:
+        bottom = df["bottom_in"]
+    else:
+        bottom = df["bottom_in"].clip(upper=depth_max)
+    thickness = (bottom - top).clip(lower=0)
+    keep = thickness > 0
+    if not keep.any():
+        return None
+    df = df.loc[keep].copy()
+    thickness = thickness.loc[keep]
+
+    if "component_pct" in df.columns:
+        comp = pd.to_numeric(df["component_pct"], errors="coerce")
+    else:
+        comp = pd.Series(100.0, index=df.index)
+    if comp.notna().any():
+        comp = comp.fillna(float(comp.median()))
+    else:
+        comp = pd.Series(100.0, index=df.index)
+
+    weights = comp.clip(lower=0) * thickness
+    wsum = float(weights.sum())
+    if wsum <= 0:
+        weights = thickness.astype(float)
+        wsum = float(weights.sum())
+    if wsum <= 0:
+        return None
+
+    clay = float((df["clay"] * weights).sum() / wsum)
+    sand = float((df["sand"] * weights).sum() / wsum)
+    silt = float((df["silt"] * weights).sum() / wsum)
     total = clay + sand + silt
-    if total > 0:
-        clay, sand, silt = clay / total * 100, sand / total * 100, silt / total * 100
-    return {"clay": clay, "sand": sand, "silt": silt}
+    if total <= 0:
+        return None
+    clay, sand, silt = clay / total * 100, sand / total * 100, silt / total * 100
+
+    components = int(df["component"].nunique()) if "component" in df.columns else 0
+    return {
+        "clay": clay,
+        "sand": sand,
+        "silt": silt,
+        "components": components,
+        "horizons": int(len(df)),
+    }
+
+
+def _texture_horizon_source(
+    texture_points: pd.DataFrame, soil_horizons: Optional[pd.DataFrame]
+) -> pd.DataFrame:
+    """Use SSURGO horizons when available, else treat texture rows as topsoil."""
+    if soil_horizons is not None and not soil_horizons.empty:
+        if {"top_in", "bottom_in"}.issubset(soil_horizons.columns):
+            return soil_horizons
+    proxy = texture_points.copy()
+    proxy["top_in"] = 0.0
+    proxy["bottom_in"] = 1.0
+    if "component" not in proxy.columns and "compname" in proxy.columns:
+        proxy["component"] = proxy["compname"]
+    if "component_pct" not in proxy.columns and "comppct_r" in proxy.columns:
+        proxy["component_pct"] = proxy["comppct_r"]
+    return proxy
+
+
+def _texture_detail(
+    texture_points: pd.DataFrame,
+    soil_horizons: Optional[pd.DataFrame],
+    field_order: list,
+) -> dict:
+    """Build per-field, per-depth-window aggregates for the JS controls."""
+    from texture import classify
+
+    source = _texture_horizon_source(texture_points, soil_horizons)
+    detail = {
+        "windows": [dict(window) for window in TEXTURE_DEPTH_WINDOWS],
+        "default_window": "root",
+        "order": list(field_order),
+        "fields": {},
+        "all": {},
+        "colors": {},
+    }
+    for window in TEXTURE_DEPTH_WINDOWS:
+        detail["all"][window["key"]] = _texture_aggregate(source, window["max_in"])
+    for i, field_id in enumerate(field_order):
+        detail["colors"][field_id] = TEXTURE_FIELD_PALETTE[
+            i % len(TEXTURE_FIELD_PALETTE)
+        ]
+        sub = source[source["field_id"] == field_id]
+        detail["fields"][field_id] = {
+            window["key"]: _texture_aggregate(sub, window["max_in"])
+            for window in TEXTURE_DEPTH_WINDOWS
+        }
+
+    for bucket in [detail["all"]] + list(detail["fields"].values()):
+        for aggregate in bucket.values():
+            if aggregate:
+                aggregate["texture_class"] = classify(
+                    aggregate["clay"], aggregate["silt"], aggregate["sand"]
+                )
+    return detail
 
 
 def fig_texture_triangle(
     soil_scores: Optional[pd.DataFrame],
     texture_points: Optional[pd.DataFrame],
+    soil_horizons: Optional[pd.DataFrame] = None,
 ) -> Optional[go.Figure]:
     """
     USDA soil texture triangle with 12 pastel class polygons.
 
-    The all-fields view shows one farm-wide average marker. Selecting an
-    individual field hides every other field and reveals only that field's
-    horizon cloud plus its weighted-average position.
+    Shows one thickness-weighted aggregate marker per selection. Field and
+    depth-window controls live in the report HTML; the bundled JavaScript
+    restyles the single marker from layout.meta.textureDetail.
 
     Returns:
         Plotly Figure or None if texture data missing
@@ -520,12 +628,6 @@ def fig_texture_triangle(
     if texture_points is None or texture_points.empty:
         logger.warning("No texture points for fig_texture_triangle")
         return None
-
-    palette = [
-        "#e6194B", "#3cb44b", "#4363d8", "#f58231", "#911eb4",
-        "#42d4f4", "#f032e6", "#9A6324", "#469990", "#808000",
-        "#000075", "#800000",
-    ]
 
     fig = go.Figure()
     polygon_lookup = {name: verts for name, verts in iter_polygon_xy()}
@@ -618,121 +720,54 @@ def fig_texture_triangle(
         )
     )
 
-    static_count = len(fig.data)
+    # --- Single aggregate marker, driven by the HTML depth/field selects -------
+    if soil_scores is not None and not soil_scores.empty:
+        field_order = [str(field_id) for field_id in soil_scores["field_id"]]
+    else:
+        field_order = sorted(
+            texture_points["field_id"].dropna().astype(str).unique().tolist()
+        )
 
-    # --- Farm-wide average marker (all-fields view) ----------------------------
-    farm_avg = _visible_texture_average(texture_points)
+    detail = _texture_detail(texture_points, soil_horizons, field_order)
+    default_window = next(
+        (w for w in detail["windows"] if w["key"] == detail["default_window"]),
+        detail["windows"][0],
+    )
+    initial = detail["all"].get(default_window["key"])
+
+    if initial:
+        x, y = ternary_to_xy(initial["clay"], initial["silt"])
+        marker_x, marker_y = [x], [y]
+        marker_text = ["All fields"]
+        hover = (
+            f"<b>All fields</b><br>{default_window['label']}<br>"
+            f"{initial['texture_class']}<br>Clay: {initial['clay']:.1f}%"
+            f"  Silt: {initial['silt']:.1f}%  Sand: {initial['sand']:.1f}%"
+            f"<br>{initial['horizons']} horizons · "
+            f"{initial['components']} components"
+            "<extra></extra>"
+        )
+    else:
+        marker_x, marker_y, marker_text, hover = [], [], [], ""
+
     fig.add_trace(
         go.Scatter(
-            x=[ternary_to_xy(farm_avg["clay"], farm_avg["silt"])[0]],
-            y=[ternary_to_xy(farm_avg["clay"], farm_avg["silt"])[1]],
+            x=marker_x,
+            y=marker_y,
             mode="markers+text",
             marker=dict(
-                size=17,
+                size=16,
                 color="#1e3a5f",
                 line=dict(color="#ffffff", width=1.8),
             ),
-            text=["All fields"],
+            text=marker_text,
             textposition="top center",
             textfont=dict(size=10, color="#1e3a5f"),
-            name="All fields average",
+            name="Texture sample",
             showlegend=False,
-            hovertemplate=(
-                f"<b>All fields average</b><br>Clay: {farm_avg['clay']:.1f}%"
-                f"  Silt: {farm_avg['silt']:.1f}%  Sand: {farm_avg['sand']:.1f}%"
-                "<extra></extra>"
-            ),
+            hovertemplate=hover,
         )
     )
-    static_count += 1
-
-    # --- Per-field horizon clouds and averages ---------------------------------
-    field_order = []
-    if soil_scores is not None and not soil_scores.empty:
-        field_order = list(soil_scores["field_id"])
-    else:
-        field_order = sorted(texture_points["field_id"].dropna().unique().tolist())
-
-    for i, field_id in enumerate(field_order):
-        color = palette[i % len(palette)]
-        sub = texture_points[texture_points["field_id"] == field_id]
-        if sub.empty:
-            fig.add_trace(go.Scatter(x=[], y=[], mode="markers", showlegend=False))
-            fig.add_trace(go.Scatter(x=[], y=[], mode="markers", showlegend=False))
-            continue
-
-        # Horizon cloud, hidden until this field is selected.
-        hx, hy = [], []
-        for clay, silt in zip(sub["clay"], sub["silt"]):
-            x, y = ternary_to_xy(clay, silt)
-            hx.append(x)
-            hy.append(y)
-        fig.add_trace(
-            go.Scatter(
-                x=hx,
-                y=hy,
-                mode="markers",
-                marker=dict(size=6, color=color, opacity=0.55),
-                name=f"{field_id} horizons",
-                visible=False,
-                showlegend=False,
-                hovertemplate=(
-                    f"<b>{field_id}</b><br>Clay: %{{customdata[0]:.0f}}%"
-                    "  Silt: %{customdata[1]:.0f}%  Sand: %{customdata[2]:.0f}%"
-                    "<extra></extra>"
-                ),
-                customdata=list(zip(sub["clay"], sub["silt"], sub["sand"])),
-            )
-        )
-
-        avg = _visible_texture_average(sub)
-        fig.add_trace(
-            go.Scatter(
-                x=[ternary_to_xy(avg["clay"], avg["silt"])[0]],
-                y=[ternary_to_xy(avg["clay"], avg["silt"])[1]],
-                mode="markers+text",
-                marker=dict(
-                    size=13,
-                    color=color,
-                    line=dict(color="#ffffff", width=1.6),
-                ),
-                text=[field_id],
-                textposition="top center",
-                textfont=dict(size=9),
-                name=field_id,
-                showlegend=False,
-                hovertemplate=(
-                    f"<b>{field_id}</b><br>Clay: {avg['clay']:.1f}%"
-                    f"  Silt: {avg['silt']:.1f}%  Sand: {avg['sand']:.1f}%"
-                    "<extra></extra>"
-                ),
-            )
-        )
-
-    # --- Dropdown --------------------------------------------------------------
-    buttons = []
-    all_visible = [True] * static_count
-    for _ in field_order:
-        all_visible += [False, False]
-    buttons.append(
-        dict(
-            label="All fields (average)",
-            method="update",
-            args=[{"visible": all_visible}],
-        )
-    )
-    for i, field_id in enumerate(field_order):
-        # Hide the farm-wide average; show only this field's cloud + average.
-        visible = [True] * (static_count - 1) + [False]
-        for j in range(len(field_order)):
-            visible += [j == i, j == i]
-        buttons.append(
-            dict(
-                label=field_id,
-                method="update",
-                args=[{"visible": visible}],
-            )
-        )
 
     fig.update_layout(
         title="USDA Soil Texture Triangle",
@@ -747,20 +782,6 @@ def fig_texture_triangle(
             fixedrange=True,
         ),
         plot_bgcolor="white",
-        updatemenus=[
-            dict(
-                type="dropdown",
-                direction="down",
-                x=1.0,
-                y=1.14,
-                xanchor="right",
-                yanchor="top",
-                showactive=True,
-                active=0,
-                bgcolor="white",
-                bordercolor="#cccccc",
-                buttons=buttons,
-            )
-        ],
+        meta={"textureDetail": detail},
     )
     return fig

@@ -118,7 +118,9 @@ def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None)
         "soil": fig_soil_comparison(
             ctx.fields, soil_health_scores
         ),
-        "texture": fig_texture_triangle(soil_health_scores, texture_data),
+        "texture": fig_texture_triangle(
+            soil_health_scores, texture_data, soil_horizons
+        ),
     }
 
     # Build narrative

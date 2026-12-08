@@ -21,9 +21,9 @@ Reports live in:
 Paste one of these into your browser address bar:
 
 ```
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261208_065530.html
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261208_065533.html
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261208_065536.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261208_073952.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261208_073955.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261208_073958.html
 ```
 
 ### **Option 2: Flask Server**
@@ -42,9 +42,9 @@ Then open: `http://localhost:5000/admin`
 
 | Region | Filename | Size |
 |--------|----------|------|
-| Iowa | `row-crop-dashboard_ia-grower_20261208_065530.html` | 5.1 MB |
-| Illinois | `row-crop-dashboard_il-grower_20261208_065533.html` | 4.9 MB |
-| Nebraska | `row-crop-dashboard_ne-grower_20261208_065536.html` | 4.9 MB |
+| Iowa | `row-crop-dashboard_ia-grower_20261208_073952.html` | 5.1 MB |
+| Illinois | `row-crop-dashboard_il-grower_20261208_073955.html` | 4.9 MB |
+| Nebraska | `row-crop-dashboard_ne-grower_20261208_073958.html` | 4.9 MB |
 
 Sizes are larger than the old exports because the full Plotly.js bundle is now
 inlined (this is what makes the reports truly offline).
@@ -56,7 +56,7 @@ Each report includes:
 - ✅ Climate Context (precip, GDD, heat) — farm-level, context only
 - ✅ Field Map (offline geo map, Risk ⇄ Soil toggle)
 - ✅ Soil Comparison (stacked component bars per field)
-- ✅ USDA Soil Texture Triangle (12-class pastel triangle, farm average + per-field horizon isolation)
+- ✅ USDA Soil Texture Triangle (12-class pastel triangle, depth-window weighted aggregate by field)
 - ✅ SSURGO Soil Detail (per-field summary, series/metric soil-type map, soil-pit depth profile, horizon table, restrictions, CSV download)
 - ✅ Score tables for Soil Health and Field Risk
 - ✅ 100% offline, fully self-contained

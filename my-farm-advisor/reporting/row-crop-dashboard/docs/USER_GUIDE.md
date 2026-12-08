@@ -272,24 +272,32 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - The canonical 12-class USDA texture triangle
 - Clay at the top vertex, sand at the lower-left, silt at the lower-right
 - Pastel class polygons (Clay, Silty Clay, Loam, Silt Loam, Sand, etc.)
-- A figure dropdown: "All fields (average)" or a single field
-- All-fields view: one farm-wide average marker (no per-field clutter)
-- Single-field view: only that field's horizon cloud plus its average marker
+- One aggregate marker for the chosen depth window and field
+- Depth dropdown: Topsoil (0–6 in), Root zone (0–24 in, default), Full profile
+- Field dropdown: "All fields (average)" or a single field
+
+**How it is calculated:**
+- Each SSURGO horizon is weighted by component share (`comppct_r`) times the
+  horizon thickness that falls inside the selected depth window
+- The weighted clay/silt/sand values are normalized to 100 and classified with
+  the canonical USDA 12-class polygons
+- The default root-zone window follows common agronomic practice; deep C
+  horizons can change the class, so the full-profile view is diagnostic only
 
 **How to interpret:**
-- The all-fields marker is the farm-wide average texture balance
-- Choosing a single field isolates that field:
-  - Tight horizon cluster = uniform texture across map units
-  - Wide spread = variable soils within the field (zone management candidate)
+- The all-fields marker is the farm-wide weighted texture balance
+- Choosing a single field shows that field's aggregate for the same depth window
+- Hover shows depth window, texture class, clay/silt/sand, and how many
+  horizons and components contributed
 - Texture controls water holding, drainage, crusting, and tillage timing
 
 **Limitations:**
-- Average position hides within-field variability (use the horizon cloud)
+- The aggregate marker intentionally hides within-field variability
 - SSURGO texture is a survey value, not a lab test of your current topsoil
 
-**Next Steps:**
+**Next steps:**
 1. Check whether high-risk fields sit in droughty sands or heavy clays
-2. Use the horizon cloud spread to decide whether variable-rate management is warranted
+2. Switch depth windows to see whether the root zone differs from the full profile
 3. Confirm with a physical texture test (ribbon/jar) before major amendments
 
 ---
