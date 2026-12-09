@@ -640,11 +640,16 @@ def render_html(
             <div class="figure-card-header">
                 <div class="card-head-flex">
                     <h3>🔺 USDA Soil Texture Triangle</h3>
-                    <div class="soil-control">
+                    <div class="soil-control texture-controls">
                         <label for="texture-depth-select">Depth</label>
                         <select id="texture-depth-select"></select>
                         <label for="texture-field-select">Field</label>
                         <select id="texture-field-select"></select>
+                        <label class="texture-toggle" for="texture-horizons">
+                            <input type="checkbox" id="texture-horizons"> horizons
+                        </label>
+                        <button id="texture-fit" class="btn btn-sm btn-light" type="button">⤢ Fit</button>
+                        <button id="texture-reset" class="btn btn-sm btn-light" type="button">↺ Reset</button>
                     </div>
                 </div>
             </div>
@@ -652,9 +657,18 @@ def render_html(
                 <div id="fig-texture" class="figure-container" style="min-height:560px;"></div>
                 <small class="text-muted">
                     Twelve USDA texture classes (clay at top, sand lower-left, silt lower-right).
-                    One marker shows the thickness-weighted aggregate for the chosen depth window
-                    and field; component share (comppct_r) is applied to every horizon.
+                    The star is the thickness-weighted aggregate for the chosen depth window and
+                    field; tick <em>horizons</em> to add distinct texture points inside that
+                    window (marker size = total thickness). Depth is capped at the shallowest
+                    restrictive layer. Hover for details, scroll or drag to zoom, double-click
+                    to reset.
                 </small>
+                <div class="texture-band-legend">
+                    <span><i style="background:#e8c9a0"></i>0–6 in</span>
+                    <span><i style="background:#c8956a"></i>6–24 in</span>
+                    <span><i style="background:#8b5a2b"></i>24+ in</span>
+                    <span>● size = total thickness of that texture</span>
+                </div>
             </div>
         </div>
     """
@@ -1487,12 +1501,93 @@ def render_html(
             font-weight: 600;
         }}
 
-        .figure-card-body {{ padding: 1.5rem; }}
+        .figure-card-body {{ padding: 1.5rem; position: relative; }}
 
         .figure-container {{
             width: 100%;
             min-height: 400px;
             background: white;
+        }}
+        #fig-texture {{ position: relative; }}
+        .texture-controls {{
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }}
+        .texture-toggle {{
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            font-size: 0.78rem;
+            color: #fff;
+            white-space: nowrap;
+        }}
+        .texture-band-legend {{
+            display: flex;
+            gap: 0.9rem;
+            flex-wrap: wrap;
+            margin-top: 0.35rem;
+            font-size: 0.7rem;
+            color: #7a6a58;
+        }}
+        .texture-band-legend i {{
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            margin-right: 0.25rem;
+            border-radius: 50%;
+        }}
+        .texture-toggle input {{ margin: 0; }}
+        .texture-callout {{
+            position: absolute;
+            z-index: 30;
+            display: none;
+            max-width: 280px;
+            padding: 0.5rem 0.65rem;
+            background: #fffaf0;
+            border: 1px solid #c9b79a;
+            border-radius: 6px;
+            box-shadow: 0 6px 18px rgba(60,40,20,0.18);
+            color: #3d2c1f;
+            font-size: 0.72rem;
+            line-height: 1.4;
+            pointer-events: none;
+        }}
+        .texture-callout h5 {{
+            margin: 0 0 0.15rem;
+            font-size: 0.76rem;
+            color: #1e3a5f;
+        }}
+        .texture-callout .tc-class {{
+            font-weight: 600;
+            margin: 0.1rem 0;
+        }}
+        .texture-callout .tc-meta {{
+            margin-top: 0.15rem;
+            font-size: 0.66rem;
+            color: #7a6a58;
+        }}
+        .texture-callout::after {{
+            content: '';
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            background: #fffaf0;
+        }}
+        .texture-callout[data-dir="below"]::after {{
+            bottom: -6px;
+            left: var(--tail-x, 18px);
+            transform: rotate(45deg);
+            border-right: 1px solid #c9b79a;
+            border-bottom: 1px solid #c9b79a;
+        }}
+        .texture-callout[data-dir="above"]::after {{
+            top: -6px;
+            left: var(--tail-x, 18px);
+            transform: rotate(-135deg);
+            border-right: 1px solid #c9b79a;
+            border-bottom: 1px solid #c9b79a;
         }}
 
         .figure-fallback {{
@@ -1750,7 +1845,11 @@ def render_html(
             const el = document.getElementById(elementId);
             const fig = figuresData[name];
             if (fig && fig.data && fig.data.length) {{
-                Plotly.newPlot(el, fig.data, fig.layout, {{responsive: true, displayModeBar: true}});
+                const config = name === 'texture'
+                    ? {{responsive: true, displayModeBar: true, scrollZoom: true,
+                        displaylogo: false, doubleClick: 'reset'}}
+                    : {{responsive: true, displayModeBar: true}};
+                Plotly.newPlot(el, fig.data, fig.layout, config);
             }} else {{
                 el.innerHTML = '<p class="figure-fallback">Figure unavailable for this grower.</p>';
             }}
@@ -1765,12 +1864,43 @@ def render_html(
         function initTextureControls() {{
             const depthSelect = document.getElementById('texture-depth-select');
             const fieldSelect = document.getElementById('texture-field-select');
+            const horizonToggle = document.getElementById('texture-horizons');
+            const fitBtn = document.getElementById('texture-fit');
+            const resetBtn = document.getElementById('texture-reset');
             const plotEl = document.getElementById('fig-texture');
             const fig = figuresData.texture;
             const detail = fig && fig.layout && fig.layout.meta
                 ? fig.layout.meta.textureDetail
                 : null;
             if (!depthSelect || !fieldSelect || !plotEl || !detail) return;
+
+            const DEFAULT_RANGES = {{ x: [-0.1, 1.1], y: [-0.14, 0.94] }};
+            const BAND_COLORS = {{
+                '0-6': '#e8c9a0',
+                '6-24': '#c8956a',
+                '24+': '#8b5a2b'
+            }};
+
+            function escapeCallout(value) {{
+                return String(value === null || value === undefined ? '' : value)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+            }}
+
+            function bandLabel(key) {{
+                if (key === '0-6') return '0–6 in band';
+                if (key === '6-24') return '6–24 in band';
+                return '24+ in band';
+            }}
+
+            function triX(clay, silt) {{
+                return silt / 100 + 0.5 * clay / 100;
+            }}
+            function triY(clay) {{
+                return Math.sqrt(3) / 2 * clay / 100;
+            }}
 
             detail.windows.forEach(window => {{
                 const option = document.createElement('option');
@@ -1791,7 +1921,13 @@ def render_html(
                 fieldSelect.appendChild(option);
             }});
 
-            function updateTextureSample() {{
+            const callout = document.createElement('div');
+            callout.className = 'texture-callout';
+            const calloutHost = plotEl.parentElement || plotEl;
+            calloutHost.appendChild(callout);
+            let pinned = false;
+
+            function current() {{
                 const windowKey = depthSelect.value;
                 const fieldId = fieldSelect.value;
                 const spec = detail.windows.find(w => w.key === windowKey)
@@ -1799,34 +1935,222 @@ def render_html(
                 const bucket = fieldId === '__all__'
                     ? detail.all
                     : (detail.fields[fieldId] || {{}});
-                const aggregate = bucket[windowKey];
-                const traceIndex = plotEl.data.findIndex(
+                return {{
+                    windowKey: windowKey,
+                    fieldId: fieldId,
+                    spec: spec,
+                    aggregate: bucket[windowKey] || null
+                }};
+            }}
+
+            function aggregateHtml(agg, label, spec) {{
+                let cap = '';
+                if (agg.cap_in) {{
+                    cap = ' · capped at ' + agg.cap_in + ' in'
+                        + (agg.cap_kind ? ' (' + agg.cap_kind + ')' : '');
+                }} else if (agg.capped_fields) {{
+                    cap = ' · field caps applied';
+                }}
+                return '<h5>' + escapeCallout(label) + '</h5>'
+                    + '<div>' + escapeCallout(spec.label) + escapeCallout(cap) + '</div>'
+                    + '<div class="tc-class">' + escapeCallout(agg.texture_class) + '</div>'
+                    + '<div>Clay ' + agg.clay.toFixed(1) + '% · Silt '
+                    + agg.silt.toFixed(1) + '% · Sand '
+                    + agg.sand.toFixed(1) + '%</div>'
+                    + '<div class="tc-meta">' + agg.horizons + ' horizons · '
+                    + agg.components + ' components · thickness-weighted</div>';
+            }}
+
+            function pointHtml(point) {{
+                return '<h5>' + escapeCallout(point.series) + '</h5>'
+                    + '<div>' + escapeCallout(point.depth_text) + ' · '
+                    + point.thickness.toFixed(1) + ' in total</div>'
+                    + '<div class="tc-class">'
+                    + escapeCallout(point.texture_class) + '</div>'
+                    + '<div>Clay ' + point.clay.toFixed(1) + '% · Silt '
+                    + point.silt.toFixed(1) + '% · Sand '
+                    + point.sand.toFixed(1) + '%</div>'
+                    + '<div class="tc-meta">' + point.layers + ' horizon'
+                    + (point.layers === 1 ? '' : 's') + ' · '
+                    + bandLabel(point.band) + '</div>';
+            }}
+
+            function hideCallout(force) {{
+                if (pinned && !force) return;
+                callout.style.display = 'none';
+            }}
+
+            function showCallout(ev) {{
+                const points = (ev && ev.points) || [];
+                const hovered = points[0];
+                if (!hovered) return;
+                const state = current();
+                let html = '';
+                if (hovered.data.name === 'Texture sample') {{
+                    if (!state.aggregate) return;
+                    const label = state.fieldId === '__all__'
+                        ? 'All fields'
+                        : state.fieldId;
+                    html = aggregateHtml(state.aggregate, label, state.spec);
+                }} else if (hovered.data.name === 'Horizon samples') {{
+                    const list = (state.aggregate && state.aggregate.points) || [];
+                    const point = list[hovered.pointNumber];
+                    if (!point) return;
+                    html = pointHtml(point);
+                }} else {{
+                    return;
+                }}
+
+                callout.innerHTML = html;
+                callout.style.display = 'block';
+
+                const plotRect = plotEl.getBoundingClientRect();
+                const hostRect = calloutHost.getBoundingClientRect();
+                const src = ev.event || {{}};
+                const clientX = typeof src.clientX === 'number'
+                    ? src.clientX
+                    : plotRect.left + plotRect.width / 2;
+                const clientY = typeof src.clientY === 'number'
+                    ? src.clientY
+                    : plotRect.top + plotRect.height / 2;
+                const cx = clientX - hostRect.left;
+                const cy = clientY - hostRect.top;
+                const plotLeft = plotRect.left - hostRect.left;
+                const plotTop = plotRect.top - hostRect.top;
+                const w = callout.offsetWidth;
+                const h = callout.offsetHeight;
+                const pad = 8;
+                const left = Math.max(
+                    plotLeft + pad,
+                    Math.min(cx - w / 2, plotLeft + plotRect.width - w - pad)
+                );
+                let top = cy - h - 16;
+                let dir = 'below';
+                if (top < plotTop + pad) {{
+                    top = cy + 18;
+                    dir = 'above';
+                }}
+                top = Math.max(
+                    plotTop + pad,
+                    Math.min(top, plotTop + plotRect.height - h - pad)
+                );
+                const tail = Math.max(16, Math.min(cx - left, w - 16));
+                callout.style.left = left + 'px';
+                callout.style.top = top + 'px';
+                callout.style.setProperty('--tail-x', tail + 'px');
+                callout.dataset.dir = dir;
+            }}
+
+            function updateTextureSample() {{
+                const state = current();
+                const aggregateIndex = plotEl.data.findIndex(
                     trace => trace.name === 'Texture sample'
                 );
-                if (!aggregate || traceIndex < 0) return;
+                const horizonIndex = plotEl.data.findIndex(
+                    trace => trace.name === 'Horizon samples'
+                );
+                if (aggregateIndex < 0) return;
 
-                const x = aggregate.silt / 100 + 0.5 * aggregate.clay / 100;
-                const y = Math.sqrt(3) / 2 * aggregate.clay / 100;
-                const label = fieldId === '__all__' ? 'All fields' : fieldId;
-                const color = fieldId === '__all__'
+                const label = state.fieldId === '__all__'
+                    ? 'All fields'
+                    : state.fieldId;
+                const color = state.fieldId === '__all__'
                     ? '#1e3a5f'
-                    : (detail.colors[fieldId] || '#1e3a5f');
-                const hover = '<b>' + label + '</b><br>' + spec.label + '<br>'
-                    + aggregate.texture_class + '<br>Clay: '
-                    + aggregate.clay.toFixed(1) + '%  Silt: '
-                    + aggregate.silt.toFixed(1) + '%  Sand: '
-                    + aggregate.sand.toFixed(1) + '%<br>'
-                    + aggregate.horizons + ' horizons · '
-                    + aggregate.components + ' components<extra></extra>';
+                    : (detail.colors[state.fieldId] || '#1e3a5f');
+                const aggregate = state.aggregate;
+                const visible = !!aggregate;
+                const markerX = visible ? [triX(aggregate.clay, aggregate.silt)] : [];
+                const markerY = visible ? [triY(aggregate.clay)] : [];
 
                 Plotly.restyle(plotEl, {{
-                    x: [[x]],
-                    y: [[y]],
+                    x: [markerX],
+                    y: [markerY],
                     text: [[label]],
-                    'marker.color': [color],
-                    hovertemplate: [hover]
-                }}, [traceIndex]);
+                    visible: [visible],
+                    'marker.color': [color]
+                }}, [aggregateIndex]);
+
+                const showHorizons = !!(horizonToggle && horizonToggle.checked
+                    && aggregate && aggregate.points && aggregate.points.length);
+                const xs = [];
+                const ys = [];
+                const sizes = [];
+                const colors = [];
+                if (showHorizons) {{
+                    aggregate.points.forEach(point => {{
+                        xs.push(triX(point.clay, point.silt));
+                        ys.push(triY(point.clay));
+                        sizes.push(Math.min(38, 9 + 3.1 * Math.sqrt(point.thickness)));
+                        colors.push(BAND_COLORS[point.band] || BAND_COLORS['24+']);
+                    }});
+                }}
+                if (horizonIndex >= 0) {{
+                    Plotly.restyle(plotEl, {{
+                        x: [xs],
+                        y: [ys],
+                        'marker.size': [sizes],
+                        'marker.color': [colors],
+                        visible: [showHorizons]
+                    }}, [horizonIndex]);
+                }}
+
+                pinned = false;
+                hideCallout(true);
             }}
+
+            function fitView() {{
+                const state = current();
+                if (!state.aggregate) return;
+                const points = [[state.aggregate.clay, state.aggregate.silt]];
+                if (horizonToggle && horizonToggle.checked && state.aggregate.points) {{
+                    state.aggregate.points.forEach(point => {{
+                        points.push([point.clay, point.silt]);
+                    }});
+                }}
+                const xs = points.map(p => triX(p[0], p[1]));
+                const ys = points.map(p => triY(p[0]));
+                const minX = Math.min.apply(null, xs);
+                const maxX = Math.max.apply(null, xs);
+                const minY = Math.min.apply(null, ys);
+                const maxY = Math.max.apply(null, ys);
+                const span = Math.max(maxX - minX, maxY - minY, 0.12) * 1.5;
+                const cx = (minX + maxX) / 2;
+                const cy = (minY + maxY) / 2;
+                Plotly.relayout(plotEl, {{
+                    'xaxis.range': [cx - span / 2, cx + span / 2],
+                    'yaxis.range': [cy - span / 2, cy + span / 2]
+                }});
+            }}
+
+            function resetView() {{
+                Plotly.relayout(plotEl, {{
+                    'xaxis.range': DEFAULT_RANGES.x,
+                    'yaxis.range': DEFAULT_RANGES.y
+                }});
+            }}
+
+            plotEl.on('plotly_hover', showCallout);
+            plotEl.on('plotly_unhover', () => hideCallout(false));
+            plotEl.on('plotly_relayout', () => {{
+                pinned = false;
+                hideCallout(true);
+            }});
+            plotEl.on('plotly_click', ev => {{
+                if (ev && ev.points && ev.points.length) {{
+                    pinned = true;
+                    showCallout(ev);
+                }} else {{
+                    pinned = false;
+                    hideCallout(true);
+                }}
+            }});
+            window.addEventListener('resize', () => hideCallout(true));
+
+            if (horizonToggle) {{
+                horizonToggle.addEventListener('change', updateTextureSample);
+            }}
+            if (fitBtn) fitBtn.addEventListener('click', fitView);
+            if (resetBtn) resetBtn.addEventListener('click', resetView);
 
             depthSelect.addEventListener('change', updateTextureSample);
             fieldSelect.addEventListener('change', updateTextureSample);

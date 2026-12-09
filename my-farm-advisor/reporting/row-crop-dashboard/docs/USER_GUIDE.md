@@ -280,16 +280,21 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - The canonical 12-class USDA texture triangle
 - Clay at the top vertex, sand at the lower-left, silt at the lower-right
 - Pastel class polygons (Clay, Silty Clay, Loam, Silt Loam, Sand, etc.)
-- One aggregate marker for the chosen depth window and field
+- One thickness-weighted aggregate marker (star) for the chosen depth window and field
 - Depth dropdown: Topsoil (0–6 in), Root zone (0–24 in, default), Control
   section (0–40 in)
+- Optional **horizons** checkbox: adds distinct texture points inside the window
+  (marker size = total thickness of that texture; merged coincident layers are
+  summarised in the hover callout)
 - Field dropdown: "All fields (average)" or a single field
+- Scroll or drag to zoom, **Fit** to frame the visible points, **Reset** to
+  restore the full triangle; hover for a callout, click to pin it
 
 **How it is calculated:**
 - Each SSURGO horizon is weighted by component share (`comppct_r`) times the
   horizon thickness that falls inside the selected depth window
 - Each window is capped at the field's shallowest restrictive layer (abrupt
-  textural change, densic material, etc.)
+  textural change, densic material, etc.); the hover callout names the cap
 - The weighted clay/silt/sand values are normalized to 100 and classified with
   the canonical USDA 12-class polygons
 - Windows follow common agronomic practice: topsoil for fertility, root zone
@@ -300,18 +305,21 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - The all-fields marker is the farm-wide weighted texture balance, pooled from
   each field's capped window
 - Choosing a single field shows that field's aggregate for the same depth window
-- Hover shows depth window, texture class, clay/silt/sand, and how many
-  horizons and components contributed
+- Hover calls out depth window, texture class, clay/silt/sand, contributing
+  horizons/components, and any restriction cap
 - Texture controls water holding, drainage, crusting, and tillage timing
 
 **Limitations:**
 - The aggregate marker intentionally hides within-field variability
+- The horizon overlay merges coincident textures, so it shows distinct
+  compositions and their thickness, not one bubble per layer
 - SSURGO texture is a survey value, not a lab test of your current topsoil
 
 **Next steps:**
 1. Check whether high-risk fields sit in droughty sands or heavy clays
-2. Compare the root zone against the 0–40 in control section
-3. Confirm with a physical texture test (ribbon/jar) before major amendments
+2. Toggle **horizons** and zoom in to see whether texture changes with depth
+3. Compare the root zone against the 0–40 in control section
+4. Confirm with a physical texture test (ribbon/jar) before major amendments
 
 ---
 

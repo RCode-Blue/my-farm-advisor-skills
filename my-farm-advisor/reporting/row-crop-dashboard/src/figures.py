@@ -588,6 +588,81 @@ def _clip_depth(df: pd.DataFrame, depth_max: Optional[float]) -> pd.DataFrame:
     return out
 
 
+def _depth_band(top_in: float) -> str:
+    if top_in < 6:
+        return "0-6"
+    if top_in < 24:
+        return "6-24"
+    return "24+"
+
+
+def _texture_points(df: pd.DataFrame, classify) -> list:
+    """
+    Distinct texture points for the horizon overlay.
+
+    Coincident horizons (same clay/silt/sand) are merged so the marker size
+    represents the total thickness of that texture in the window; members are
+    summarised for the hover callout.
+    """
+    if df is None or df.empty:
+        return []
+
+    d = df.dropna(subset=["clay", "sand", "silt"]).copy()
+    if d.empty:
+        return []
+
+    d["top_in"] = pd.to_numeric(d["top_in"], errors="coerce").fillna(0.0)
+    d["bottom_in"] = pd.to_numeric(d["bottom_in"], errors="coerce")
+    d["thickness_in"] = (d["bottom_in"] - d["top_in"]).clip(lower=0)
+    d = d[d["thickness_in"] > 0]
+    if d.empty:
+        return []
+
+    d["_tkey"] = list(
+        zip(d["clay"].round(1), d["silt"].round(1), d["sand"].round(1))
+    )
+
+    points = []
+    for _, group in d.groupby("_tkey", sort=False):
+        thickness = float(group["thickness_in"].sum())
+        if thickness <= 0:
+            continue
+        clay = float(group["clay"].iloc[0])
+        silt = float(group["silt"].iloc[0])
+        sand = float(group["sand"].iloc[0])
+        midpoint = (group["top_in"] + group["bottom_in"]) / 2.0
+        weighted_mid = float(
+            (midpoint * group["thickness_in"]).sum() / thickness
+        )
+
+        series = []
+        for name in group.get("component", pd.Series(dtype=str)):
+            name = str(name)
+            if name and name not in series:
+                series.append(name)
+
+        points.append(
+            {
+                "clay": round(clay, 1),
+                "silt": round(silt, 1),
+                "sand": round(sand, 1),
+                "thickness": round(thickness, 1),
+                "mean_depth": round(weighted_mid, 1),
+                "band": _depth_band(weighted_mid),
+                "texture_class": classify(clay, silt, sand),
+                "series": ", ".join(series) if series else "Unknown",
+                "depth_text": (
+                    f"{float(group['top_in'].min()):.0f}"
+                    f"–{float(group['bottom_in'].max()):.0f} in span"
+                ),
+                "layers": int(len(group)),
+            }
+        )
+
+    points.sort(key=lambda point: (point["mean_depth"], -point["thickness"]))
+    return points
+
+
 def _texture_horizon_source(
     texture_points: pd.DataFrame, soil_horizons: Optional[pd.DataFrame]
 ) -> pd.DataFrame:
@@ -651,6 +726,7 @@ def _texture_detail(
                 aggregate["depth_in"] = effective
                 aggregate["cap_in"] = cap_in
                 aggregate["cap_kind"] = cap_kind
+                aggregate["points"] = _texture_points(clipped, classify)
                 pooled[window["key"]].append(clipped)
             per_window[window["key"]] = aggregate
 
@@ -679,6 +755,7 @@ def _texture_detail(
                 for field_id in field_order
                 if (detail["fields"][field_id].get(window["key"]) or {}).get("cap_in")
             )
+            aggregate["points"] = _texture_points(combined, classify)
         detail["all"][window["key"]] = aggregate
 
     return detail
@@ -693,11 +770,11 @@ def fig_texture_triangle(
     """
     USDA soil texture triangle with 12 pastel class polygons.
 
-    Shows one thickness-weighted aggregate marker per selection. Windows
-    follow agronomic practice (topsoil, root zone, control section) and are
-    capped at restrictive-layer depth. Field and depth controls live in the
-    report HTML; the bundled JavaScript restyles the single marker from
-    layout.meta.textureDetail.
+    Shows one thickness-weighted aggregate marker per selection, with an
+    optional horizon overlay. Windows follow agronomic practice (topsoil,
+    root zone, control section) and are capped at restrictive-layer depth.
+    Field and depth controls live in the report HTML; the bundled JavaScript
+    restyles the markers from layout.meta.textureDetail.
 
     Returns:
         Plotly Figure or None if texture data missing
@@ -825,16 +902,8 @@ def fig_texture_triangle(
         x, y = ternary_to_xy(initial["clay"], initial["silt"])
         marker_x, marker_y = [x], [y]
         marker_text = ["All fields"]
-        hover = (
-            f"<b>All fields</b><br>{default_window['label']}<br>"
-            f"{initial['texture_class']}<br>Clay: {initial['clay']:.1f}%"
-            f"  Silt: {initial['silt']:.1f}%  Sand: {initial['sand']:.1f}%"
-            f"<br>{initial['horizons']} horizons · "
-            f"{initial['components']} components"
-            "<extra></extra>"
-        )
     else:
-        marker_x, marker_y, marker_text, hover = [], [], [], ""
+        marker_x, marker_y, marker_text = [], [], []
 
     fig.add_trace(
         go.Scatter(
@@ -851,7 +920,25 @@ def fig_texture_triangle(
             textfont=dict(size=10, color="#1e3a5f"),
             name="Texture sample",
             showlegend=False,
-            hovertemplate=hover,
+            hoverinfo="none",
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=[],
+            y=[],
+            mode="markers",
+            marker=dict(
+                size=[],
+                color=[],
+                line=dict(color="#ffffff", width=1.2),
+                opacity=0.9,
+            ),
+            name="Horizon samples",
+            showlegend=False,
+            visible=False,
+            hoverinfo="none",
         )
     )
 
@@ -859,14 +946,20 @@ def fig_texture_triangle(
         title="USDA Soil Texture Triangle",
         height=560,
         margin=dict(t=90, l=10, r=10, b=30),
-        xaxis=dict(visible=False, range=[-0.1, 1.1], fixedrange=True),
+        xaxis=dict(
+            visible=False, range=[-0.1, 1.1], fixedrange=False
+        ),
         yaxis=dict(
             visible=False,
             range=[-0.14, 0.94],
             scaleanchor="x",
             scaleratio=1,
-            fixedrange=True,
+            fixedrange=False,
         ),
+        dragmode="zoom",
+        hovermode="closest",
+        clickmode="event",
+        uirevision="texture",
         plot_bgcolor="white",
         meta={"textureDetail": detail},
     )
