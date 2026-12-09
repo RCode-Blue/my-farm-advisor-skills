@@ -470,7 +470,7 @@ TEXTURE_FIELD_PALETTE = [
 TEXTURE_DEPTH_WINDOWS = (
     {"key": "topsoil", "label": "Topsoil (0–6 in)", "max_in": 6.0},
     {"key": "root", "label": "Root zone (0–24 in)", "max_in": 24.0},
-    {"key": "profile", "label": "Full profile", "max_in": None},
+    {"key": "control", "label": "Control section (0–40 in)", "max_in": 40.0},
 )
 
 
@@ -536,6 +536,58 @@ def _texture_aggregate(
     }
 
 
+def _restriction_depths(soil_restrictions: Optional[pd.DataFrame]) -> dict:
+    """
+    Shallowest restrictive feature per field.
+
+    Returns ``{field_id: (top_in, kind)}``. Used to cap texture windows at the
+    effective rooting depth instead of a nominal 24/40 in.
+    """
+    if soil_restrictions is None or soil_restrictions.empty:
+        return {}
+    if not {"field_id", "top_in"}.issubset(soil_restrictions.columns):
+        return {}
+
+    df = soil_restrictions.dropna(subset=["field_id", "top_in"]).copy()
+    df["top_in"] = pd.to_numeric(df["top_in"], errors="coerce")
+    df = df.dropna(subset=["top_in"])
+    df = df[df["top_in"] > 0]
+    if df.empty:
+        return {}
+
+    caps = {}
+    for field_id, sub in df.groupby("field_id"):
+        row = sub.loc[sub["top_in"].idxmin()]
+        kind = row.get("kind")
+        caps[str(field_id)] = (
+            float(row["top_in"]),
+            str(kind) if pd.notna(kind) else "",
+        )
+    return caps
+
+
+def _effective_depth(
+    window_max: Optional[float], cap: Optional[tuple]
+) -> tuple:
+    """Return (effective depth, cap depth, cap kind) for a window."""
+    if not cap:
+        return window_max, None, None
+    cap_in, kind = cap
+    if window_max is None or cap_in < window_max:
+        return cap_in, cap_in, kind
+    return window_max, None, None
+
+
+def _clip_depth(df: pd.DataFrame, depth_max: Optional[float]) -> pd.DataFrame:
+    """Clip a horizon frame to a depth without mutating the source."""
+    out = df.copy()
+    if depth_max is not None:
+        out["bottom_in"] = pd.to_numeric(
+            out["bottom_in"], errors="coerce"
+        ).clip(upper=depth_max)
+    return out
+
+
 def _texture_horizon_source(
     texture_points: pd.DataFrame, soil_horizons: Optional[pd.DataFrame]
 ) -> pd.DataFrame:
@@ -557,11 +609,18 @@ def _texture_detail(
     texture_points: pd.DataFrame,
     soil_horizons: Optional[pd.DataFrame],
     field_order: list,
+    soil_restrictions: Optional[pd.DataFrame] = None,
 ) -> dict:
-    """Build per-field, per-depth-window aggregates for the JS controls."""
+    """
+    Build per-field, per-depth-window aggregates for the JS controls.
+
+    Windows follow agronomic practice (topsoil, root zone, control section)
+    and are capped at each field's shallowest restrictive feature.
+    """
     from texture import classify
 
     source = _texture_horizon_source(texture_points, soil_horizons)
+    caps = _restriction_depths(soil_restrictions)
     detail = {
         "windows": [dict(window) for window in TEXTURE_DEPTH_WINDOWS],
         "default_window": "root",
@@ -570,24 +629,58 @@ def _texture_detail(
         "all": {},
         "colors": {},
     }
-    for window in TEXTURE_DEPTH_WINDOWS:
-        detail["all"][window["key"]] = _texture_aggregate(source, window["max_in"])
+
+    pooled = {window["key"]: [] for window in TEXTURE_DEPTH_WINDOWS}
+
     for i, field_id in enumerate(field_order):
         detail["colors"][field_id] = TEXTURE_FIELD_PALETTE[
             i % len(TEXTURE_FIELD_PALETTE)
         ]
         sub = source[source["field_id"] == field_id]
-        detail["fields"][field_id] = {
-            window["key"]: _texture_aggregate(sub, window["max_in"])
-            for window in TEXTURE_DEPTH_WINDOWS
-        }
+        cap = caps.get(str(field_id))
+        per_window = {}
 
-    for bucket in [detail["all"]] + list(detail["fields"].values()):
-        for aggregate in bucket.values():
-            if aggregate:
+        for window in TEXTURE_DEPTH_WINDOWS:
+            effective, cap_in, cap_kind = _effective_depth(window["max_in"], cap)
+            clipped = _clip_depth(sub, effective)
+            aggregate = _texture_aggregate(clipped, None)
+            if aggregate is not None:
                 aggregate["texture_class"] = classify(
                     aggregate["clay"], aggregate["silt"], aggregate["sand"]
                 )
+                aggregate["depth_in"] = effective
+                aggregate["cap_in"] = cap_in
+                aggregate["cap_kind"] = cap_kind
+                pooled[window["key"]].append(clipped)
+            per_window[window["key"]] = aggregate
+
+        detail["fields"][field_id] = per_window
+
+    for window in TEXTURE_DEPTH_WINDOWS:
+        frames = [
+            frame
+            for frame in pooled[window["key"]]
+            if frame is not None and not frame.empty
+        ]
+        if not frames:
+            detail["all"][window["key"]] = None
+            continue
+        combined = pd.concat(frames, ignore_index=True)
+        aggregate = _texture_aggregate(combined, None)
+        if aggregate is not None:
+            aggregate["texture_class"] = classify(
+                aggregate["clay"], aggregate["silt"], aggregate["sand"]
+            )
+            aggregate["depth_in"] = window["max_in"]
+            aggregate["cap_in"] = None
+            aggregate["cap_kind"] = None
+            aggregate["capped_fields"] = sum(
+                1
+                for field_id in field_order
+                if (detail["fields"][field_id].get(window["key"]) or {}).get("cap_in")
+            )
+        detail["all"][window["key"]] = aggregate
+
     return detail
 
 
@@ -595,13 +688,16 @@ def fig_texture_triangle(
     soil_scores: Optional[pd.DataFrame],
     texture_points: Optional[pd.DataFrame],
     soil_horizons: Optional[pd.DataFrame] = None,
+    soil_restrictions: Optional[pd.DataFrame] = None,
 ) -> Optional[go.Figure]:
     """
     USDA soil texture triangle with 12 pastel class polygons.
 
-    Shows one thickness-weighted aggregate marker per selection. Field and
-    depth-window controls live in the report HTML; the bundled JavaScript
-    restyles the single marker from layout.meta.textureDetail.
+    Shows one thickness-weighted aggregate marker per selection. Windows
+    follow agronomic practice (topsoil, root zone, control section) and are
+    capped at restrictive-layer depth. Field and depth controls live in the
+    report HTML; the bundled JavaScript restyles the single marker from
+    layout.meta.textureDetail.
 
     Returns:
         Plotly Figure or None if texture data missing
@@ -716,7 +812,9 @@ def fig_texture_triangle(
             texture_points["field_id"].dropna().astype(str).unique().tolist()
         )
 
-    detail = _texture_detail(texture_points, soil_horizons, field_order)
+    detail = _texture_detail(
+        texture_points, soil_horizons, field_order, soil_restrictions
+    )
     default_window = next(
         (w for w in detail["windows"] if w["key"] == detail["default_window"]),
         detail["windows"][0],

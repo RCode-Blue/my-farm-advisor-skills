@@ -124,7 +124,7 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
             ctx.fields, soil_health_scores
         ),
         "texture": fig_texture_triangle(
-            soil_health_scores, texture_data, soil_horizons
+            soil_health_scores, texture_data, soil_horizons, soil_restrictions
         ),
     }
 

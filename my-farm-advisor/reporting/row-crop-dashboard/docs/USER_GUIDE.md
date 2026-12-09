@@ -281,19 +281,24 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - Clay at the top vertex, sand at the lower-left, silt at the lower-right
 - Pastel class polygons (Clay, Silty Clay, Loam, Silt Loam, Sand, etc.)
 - One aggregate marker for the chosen depth window and field
-- Depth dropdown: Topsoil (0–6 in), Root zone (0–24 in, default), Full profile
+- Depth dropdown: Topsoil (0–6 in), Root zone (0–24 in, default), Control
+  section (0–40 in)
 - Field dropdown: "All fields (average)" or a single field
 
 **How it is calculated:**
 - Each SSURGO horizon is weighted by component share (`comppct_r`) times the
   horizon thickness that falls inside the selected depth window
+- Each window is capped at the field's shallowest restrictive layer (abrupt
+  textural change, densic material, etc.)
 - The weighted clay/silt/sand values are normalized to 100 and classified with
   the canonical USDA 12-class polygons
-- The default root-zone window follows common agronomic practice; deep C
-  horizons can change the class, so the full-profile view is diagnostic only
+- Windows follow common agronomic practice: topsoil for fertility, root zone
+  for corn/soy water use, and the 0–40 in control section used for USDA
+  texture interpretations
 
 **How to interpret:**
-- The all-fields marker is the farm-wide weighted texture balance
+- The all-fields marker is the farm-wide weighted texture balance, pooled from
+  each field's capped window
 - Choosing a single field shows that field's aggregate for the same depth window
 - Hover shows depth window, texture class, clay/silt/sand, and how many
   horizons and components contributed
@@ -305,7 +310,7 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 
 **Next steps:**
 1. Check whether high-risk fields sit in droughty sands or heavy clays
-2. Switch depth windows to see whether the root zone differs from the full profile
+2. Compare the root zone against the 0–40 in control section
 3. Confirm with a physical texture test (ribbon/jar) before major amendments
 
 ---

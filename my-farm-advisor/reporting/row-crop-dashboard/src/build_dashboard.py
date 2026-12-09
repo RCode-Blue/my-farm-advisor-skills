@@ -125,7 +125,7 @@ def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None)
             ctx.fields, soil_health_scores
         ),
         "texture": fig_texture_triangle(
-            soil_health_scores, texture_data, soil_horizons
+            soil_health_scores, texture_data, soil_horizons, soil_restrictions
         ),
     }
 
