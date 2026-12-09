@@ -107,8 +107,17 @@ def compute_soil_health(fields: list, soil_data: Optional[dict]) -> Optional[pd.
         if ph is not None:
             ph_suitability = 1 - min(abs(ph - 6.5) / 1.5, 1.0)
         
-        # Map drainage and erosion to ordinal scores
-        drainage_score = drainage_map.get(drainage_raw, 0.5)  # neutral default
+        # Prefer the area-weighted drainage index when the loader supplied it;
+        # otherwise fall back to the ordinal class mapping.
+        drainage_index = soil.get("drainage_index")
+        try:
+            drainage_score = (
+                min(1.0, max(0.0, float(drainage_index)))
+                if drainage_index is not None
+                else drainage_map.get(drainage_raw, 0.5)
+            )
+        except (TypeError, ValueError):
+            drainage_score = drainage_map.get(drainage_raw, 0.5)
         erosion_score = erosion_map.get(erosion_raw, 0.5)
         
         rows.append({
@@ -245,7 +254,16 @@ def compute_risk_index(
         erosion_raw = soil_info.get("erosion_risk", "").strip().lower() if soil_info else None
         
         drainage_score = None
-        if drainage_raw:
+        poor_share = soil_info.get("drainage_poor_share") if soil_info else None
+        try:
+            poor_share = float(poor_share) if poor_share is not None else None
+        except (TypeError, ValueError):
+            poor_share = None
+
+        if poor_share is not None:
+            # Continuous risk: the share of the field that is poorly drained.
+            drainage_score = min(1.0, max(0.0, poor_share))
+        elif drainage_raw:
             # Poorly drained → higher risk (1.0 for risk)
             # Well drained → lower risk (0.0 for risk)
             if "poorly" in drainage_raw.lower():

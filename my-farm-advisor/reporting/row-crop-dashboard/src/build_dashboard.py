@@ -22,6 +22,8 @@ from data_loader import (
     load_soil_horizons,
     load_soil_restrictions,
     load_soil_types,
+    load_drainage_profiles,
+    apply_drainage_profiles,
 )
 from regions import get_region
 from scores import compute_soil_health, compute_risk_index
@@ -74,6 +76,15 @@ def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None)
     logger.info("Loading soil data...")
     soil_data = load_soil(ctx)
 
+    logger.info("Loading SSURGO soil detail...")
+    soil_horizons = load_soil_horizons(ctx)
+    soil_restrictions = load_soil_restrictions(ctx)
+    soil_types = load_soil_types(ctx)
+
+    logger.info("Computing area-weighted drainage profiles...")
+    drainage_profiles = load_drainage_profiles(ctx, soil_horizons, soil_types)
+    soil_data = apply_drainage_profiles(soil_data, drainage_profiles)
+
     logger.info("Loading weather data...")
     weather_data = load_weather(ctx)
 
@@ -88,11 +99,6 @@ def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None)
 
     logger.info("Loading soil texture...")
     texture_data = load_soil_texture(ctx)
-
-    logger.info("Loading SSURGO soil detail...")
-    soil_horizons = load_soil_horizons(ctx)
-    soil_restrictions = load_soil_restrictions(ctx)
-    soil_types = load_soil_types(ctx)
 
     # Compute NDVI matrix (optional, for heatmap optimization)
     logger.info("Building NDVI matrix...")
@@ -153,6 +159,7 @@ def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None)
         soil_restrictions=soil_restrictions,
         soil_types=soil_types,
         soil_summary=soil_data,
+        drainage_profiles=drainage_profiles,
         output_dir=output_path.parent,
     )
 

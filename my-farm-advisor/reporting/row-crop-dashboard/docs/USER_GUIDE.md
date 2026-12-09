@@ -234,6 +234,12 @@ The dashboard is organized into **5 main sections**:
 | **Organic Matter (OM)** | Holds water, provides N, improves soil structure | >4% (excellent), 2–4% (good), <2% (poor) |
 | **CEC** | Exchanges nutrients with plant roots | >15 (high), 8–15 (medium), <8 (low) |
 | **Drainage** | Water movement; critical for root health | "Well drained" is ideal; "poorly" means wet in spring |
+
+**How drainage is summarized:**
+- The SSURGO detail tile shows the **area-weighted dominant drainage class** and its share of the field, for example `Poorly drained · 56%`.
+- Beneath it, **Drainage by area** lists every class present, weighted by map-unit area and component percentage.
+- A field is rarely one class. The Soil Comparison "Drain" points and the Field Risk Index use the same weighted mix, so a field that is mostly well drained with a poorly drained low spot is not treated the same as a uniformly poorly drained field.
+- The soil-type map remains per polygon, so you can see exactly where each class sits.
 | **Available Water (AWS)** | Water plants can actually use | >15 cm (high), 8–15 cm (medium), <8 cm (low) |
 | **pH** | Acidity/alkalinity; affects nutrient availability | 6.0–7.0 (ideal), <5.8 (acidic/low), >7.5 (alkaline/high) |
 
@@ -257,6 +263,8 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - Survey samples are point observations; your field may vary (micro-variability)
 - Does not reflect recent management (cover crops, amendments, compaction)
 - Not a substitute for soil testing (Soil Health Score uses survey data, not current test results)
+- Field labels are area-weighted summaries, not a uniform soil. Check the drainage mix and
+  the soil-type map before making a whole-field decision.
 
 **Next Steps:**
 1. Identify your lowest-OM fields (orange/red on soil map)

@@ -27,6 +27,7 @@ def export_dashboard_html(
     soil_restrictions: Optional[pd.DataFrame] = None,
     soil_types: Optional[dict] = None,
     soil_summary: Optional[dict] = None,
+    drainage_profiles: Optional[dict] = None,
     output_dir: Path = None,
 ) -> Path:
     """
@@ -42,6 +43,7 @@ def export_dashboard_html(
         soil_restrictions: optional SSURGO restriction DataFrame
         soil_types: optional per-field soil-type GeoJSON
         soil_summary: optional farm-level SSURGO summary dict
+        drainage_profiles: optional area-weighted drainage composition per field
         output_dir: destination directory (defaults to data-pipeline grower derived/dashboards)
 
     Returns:
@@ -81,6 +83,7 @@ def export_dashboard_html(
         soil_restrictions=soil_restrictions,
         soil_types=soil_types,
         soil_summary=soil_summary,
+        drainage_profiles=drainage_profiles,
     )
 
     # Write to file
@@ -155,6 +158,8 @@ def bulk_export_growers(
         load_soil_horizons,
         load_soil_restrictions,
         load_soil_types,
+        load_drainage_profiles,
+        apply_drainage_profiles,
     )
     from regions import get_region
     from scores import compute_soil_health, compute_risk_index
@@ -188,6 +193,8 @@ def bulk_export_growers(
             soil_horizons = load_soil_horizons(ctx)
             soil_restrictions = load_soil_restrictions(ctx)
             soil_types = load_soil_types(ctx)
+            drainage_profiles = load_drainage_profiles(ctx, soil_horizons, soil_types)
+            soil_data = apply_drainage_profiles(soil_data, drainage_profiles)
             region = get_region(ctx.farm_metadata)
 
             # Compute scores first: map and soil figures need them.
@@ -227,6 +234,7 @@ def bulk_export_growers(
                 soil_restrictions=soil_restrictions,
                 soil_types=soil_types,
                 soil_summary=soil_data,
+                drainage_profiles=drainage_profiles,
                 output_dir=output_base_dir / grower_slug,
             )
 

@@ -152,12 +152,42 @@ def _summary_from_soil_row(row: dict, restriction_count: int = 0):
     }
 
 
+def _apply_drainage_profile(summary: Optional[dict], profile: Optional[dict]) -> Optional[dict]:
+    """Overlay area-weighted drainage and dominant-soil values on a summary."""
+    if not summary or not profile:
+        return summary
+
+    dominant = _ftext(profile.get("dominant"))
+    share = profile.get("dominant_share")
+    if dominant:
+        try:
+            summary["drainage"] = f"{dominant} · {float(share):.0f}%"
+        except (TypeError, ValueError):
+            summary["drainage"] = dominant
+
+    mix = profile.get("mix") or []
+    if mix:
+        summary["drainage_mix"] = [
+            {"class": _ftext(item.get("class")), "pct": _fnum(item.get("pct"), 1)}
+            for item in mix
+            if _ftext(item.get("class"))
+        ]
+    summary["drainage_index"] = _fnum(profile.get("index"), 3)
+    summary["drainage_poor_share"] = _fnum(profile.get("poor_share"), 3)
+
+    dominant_soil = _ftext(profile.get("dominant_soil"))
+    if dominant_soil:
+        summary["dominant"] = dominant_soil
+    return summary
+
+
 def _build_soil_detail(
     ctx,
     soil_horizons: Optional[pd.DataFrame],
     soil_restrictions: Optional[pd.DataFrame],
     soil_types: Optional[dict],
     soil_summary: Optional[dict],
+    drainage_profiles: Optional[dict] = None,
 ) -> dict:
     """Assemble the JSON payload consumed by the SSURGO detail card."""
     field_ids = [field["field_id"] for field in ctx.fields]
@@ -207,17 +237,20 @@ def _build_soil_detail(
                 )
             horizons_by_field[_ftext(field_id)] = records
 
+    profiles = drainage_profiles or {}
     summaries = {}
     for field_id in field_ids:
+        profile = profiles.get(str(field_id))
         if soil_horizons is not None and field_id in horizons_by_field:
             sub = soil_horizons[soil_horizons["field_id"] == field_id]
             count = len(restrictions_by_field.get(field_id, []))
-            summaries[field_id] = _weighted_summary(sub, count)
+            summary = _weighted_summary(sub, count)
         else:
             fallback = (soil_summary or {}).get(field_id)
-            summaries[field_id] = _summary_from_soil_row(
+            summary = _summary_from_soil_row(
                 fallback, len(restrictions_by_field.get(field_id, []))
             )
+        summaries[field_id] = _apply_drainage_profile(summary, profile)
 
     farm_summary = None
     if soil_horizons is not None and not soil_horizons.empty:
@@ -247,7 +280,9 @@ def _build_soil_detail(
                     "restrictions": sum(len(v) for v in restrictions_by_field.values()),
                 }
             )
-    summaries["__all__"] = farm_summary
+    summaries["__all__"] = _apply_drainage_profile(
+        farm_summary, profiles.get("__all__")
+    )
 
     types_payload = {}
     for field_id, collection in (soil_types or {}).items():
@@ -284,6 +319,7 @@ def render_html(
     soil_restrictions: Optional[pd.DataFrame] = None,
     soil_types: Optional[dict] = None,
     soil_summary: Optional[dict] = None,
+    drainage_profiles: Optional[dict] = None,
 ) -> str:
     """
     Render self-contained HTML dashboard.
@@ -299,6 +335,7 @@ def render_html(
         soil_restrictions: optional DataFrame of restrictive features
         soil_types: optional dict of per-field soil-type GeoJSON
         soil_summary: optional dict of farm-level SSURGO summaries
+        drainage_profiles: optional area-weighted drainage composition per field
 
     Returns:
         HTML string (self-contained, offline)
@@ -346,7 +383,8 @@ def render_html(
 
     # Soil texture and SSURGO detail payloads (JSON for the client renderers).
     soil_detail = _build_soil_detail(
-        ctx, soil_horizons, soil_restrictions, soil_types, soil_summary
+        ctx, soil_horizons, soil_restrictions, soil_types, soil_summary,
+        drainage_profiles,
     )
     soil_detail_js = json.dumps(soil_detail, separators=(",", ":")).replace("</", "<\\/")
 
@@ -405,6 +443,39 @@ def render_html(
             font-weight: 600;
             color: #1e3a5f;
             word-break: break-word;
+        }
+        .soil-drainage-mix {
+            grid-column: 1 / -1;
+            background: var(--light-bg);
+            border-left: 3px solid var(--secondary-color);
+            border-radius: 4px;
+            padding: 0.5rem 0.65rem;
+        }
+        .soil-drainage-mix-title {
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #6c757d;
+            margin-bottom: 0.3rem;
+        }
+        .soil-drainage-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.3rem 0.8rem;
+            font-size: 0.8rem;
+            color: #333;
+        }
+        .soil-drainage-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.32rem;
+        }
+        .soil-drainage-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            display: inline-block;
+            border: 1px solid rgba(0,0,0,0.18);
         }
         .soil-panel {
             background: #fff;
@@ -661,8 +732,10 @@ def render_html(
 
                 <small class="text-muted" style="display:block;margin-top:0.9rem;">
                     Source: USDA SSURGO map units, components, and horizons joined to field
-                    boundaries. "All fields" shows the farm-wide soil-type map; choose a single
-                    field for the depth profile, horizon table, and CSV. Depth values are inches.
+                    boundaries. Drainage and dominant soil are area-weighted across the field's
+                    map units and components, so a field can contain several drainage classes.
+                    "All fields" shows the farm-wide soil-type map; choose a single field for the
+                    depth profile, horizon table, and CSV. Depth values are inches.
                 </small>
             </div>
         </div>
@@ -673,23 +746,39 @@ def render_html(
         const soilDetail = __SOIL_DETAIL_JSON__;
         const textureColors = __TEXTURE_COLORS_JSON__;
 
-        const SERIES_COLORS = [
-            '#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#76b7b2',
-            '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#86bcb6',
-            '#a0cbe8', '#ffbe7d', '#8cd17d', '#ff9d9a', '#d4a6c8',
-            '#fabfd2', '#bab0ac', '#79706e', '#d37295', '#b6992d'
+        const EARTH_SERIES_COLORS = [
+            '#6b4f3a', '#8a9a5b', '#b07d56', '#4f6457', '#c2a27a',
+            '#7a8b8b', '#9c5b4a', '#a5a58d', '#5e503f', '#d4a373',
+            '#6b705c', '#8f6b5a', '#87986a', '#a26769', '#7f5539',
+            '#b7b7a4', '#4a6b5d', '#c9ada7', '#8c6d46', '#55707a'
         ];
-        const CATEGORICAL_COLORS = [
-            '#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#76b7b2',
-            '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#86bcb6'
+        const DRAINAGE_ORDER = [
+            'Excessively drained', 'Somewhat excessively drained',
+            'Well drained', 'Moderately well drained',
+            'Somewhat poorly drained', 'Poorly drained',
+            'Very poorly drained'
         ];
+        const DRAINAGE_RAMP = [
+            '#d8c7a3', '#c3b083', '#a8a173', '#8c9370',
+            '#71866f', '#5b7a74', '#48636c'
+        ];
+        const EARTH_RAMPS = {
+            clay: ['#f4ece1', '#8a5a3b'],
+            silt: ['#f6f0df', '#a98455'],
+            sand: ['#f8efd8', '#b98a45'],
+            om: ['#eef0e2', '#4b6b3a'],
+            ph: ['#a0522d', '#f3eee3', '#4f6d7a'],
+            awc: ['#edf1ee', '#3f6f78'],
+            cec: ['#f3ece7', '#6d4c5a'],
+            default: ['#f4ece1', '#6b4f3a']
+        };
         const SOIL_METRICS = {
             clay: { label: 'Clay', unit: '%', digits: 1 },
             silt: { label: 'Silt', unit: '%', digits: 1 },
             sand: { label: 'Sand', unit: '%', digits: 1 },
             om: { label: 'Organic matter', unit: '%', digits: 2 },
             ph: { label: 'pH', unit: '', digits: 2 },
-            awc: { label: 'AWC', unit: ' in/in', digits: 2 },
+            awc: { label: 'AWC', unit: ' in/in', digits: 3 },
             cec: { label: 'CEC', unit: '', digits: 1 }
         };
 
@@ -712,7 +801,7 @@ def render_html(
 
         function seriesColor(name) {
             const idx = seriesIndex[name] === undefined ? 0 : seriesIndex[name];
-            return SERIES_COLORS[idx % SERIES_COLORS.length];
+            return EARTH_SERIES_COLORS[idx % EARTH_SERIES_COLORS.length];
         }
 
         function fmt(value, digits, suffix) {
@@ -748,8 +837,26 @@ def render_html(
             return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
         }
 
-        function blueRamp(t) {
-            return mixColor('#eef5fb', '#1f4e79', t);
+        function rampColor(stops, fraction) {
+            const t = Math.max(0, Math.min(1, fraction));
+            if (stops.length === 1) return stops[0];
+            const scaled = t * (stops.length - 1);
+            const index = Math.min(Math.floor(scaled), stops.length - 2);
+            return mixColor(stops[index], stops[index + 1], scaled - index);
+        }
+
+        function rampGradient(stops) {
+            return 'linear-gradient(90deg,' + stops.join(',') + ')';
+        }
+
+        function drainageFraction(name) {
+            const index = DRAINAGE_ORDER.indexOf(name);
+            if (index < 0) return 0.5;
+            return index / (DRAINAGE_ORDER.length - 1);
+        }
+
+        function drainageColor(name) {
+            return rampColor(DRAINAGE_RAMP, drainageFraction(name));
         }
 
         function brownRamp(t) {
@@ -781,10 +888,27 @@ def render_html(
                 ['CEC', fmt(summary.cec, 1)],
                 ['Restrictions', summary.restrictions == null ? 0 : summary.restrictions]
             ];
-            document.getElementById('soil-summary').innerHTML = stats.map(function(pair) {
+            let html = stats.map(function(pair) {
                 return '<div class="soil-stat"><div class="label">' + pair[0] +
                     '</div><div class="value">' + pair[1] + '</div></div>';
             }).join('');
+
+            const mix = summary.drainage_mix || [];
+            if (mix.length) {
+                html += '<div class="soil-drainage-mix">' +
+                    '<div class="soil-drainage-mix-title">Drainage by area</div>' +
+                    '<div class="soil-drainage-chips">' +
+                    mix.map(function(item) {
+                        const name = item['class'] || '';
+                        return '<span class="soil-drainage-chip">' +
+                            '<span class="soil-drainage-dot" style="background:' +
+                            drainageColor(name) + '"></span>' +
+                            escapeHtml(name) + ' <strong>' + fmt(item.pct, 0, '%') +
+                            '</strong></span>';
+                    }).join('') +
+                    '</div></div>';
+            }
+            document.getElementById('soil-summary').innerHTML = html;
         }
 
         function featuresFor(id) {
@@ -891,6 +1015,7 @@ def render_html(
                     const name = props.compname || 'Unknown';
                     if (seen.indexOf(name) < 0) seen.push(name);
                 });
+                seen.sort();
                 colorFor = function(props) { return seriesColor(props.compname || 'Unknown'); };
                 legendHtml = seen.map(function(name) {
                     return '<span class="soil-legend-item"><span class="soil-swatch" style="background:' +
@@ -916,9 +1041,12 @@ def render_html(
                     const name = props.drain || 'Unknown';
                     if (seen.indexOf(name) < 0) seen.push(name);
                 });
+                seen.sort(function(a, b) {
+                    return drainageFraction(a) - drainageFraction(b);
+                });
                 const mapping = {};
-                seen.forEach(function(name, index) {
-                    mapping[name] = CATEGORICAL_COLORS[index % CATEGORICAL_COLORS.length];
+                seen.forEach(function(name) {
+                    mapping[name] = rampColor(DRAINAGE_RAMP, drainageFraction(name));
                 });
                 colorFor = function(props) {
                     return mapping[props.drain || 'Unknown'] || '#cccccc';
@@ -935,16 +1063,25 @@ def render_html(
                     const minValue = Math.min.apply(null, values);
                     const maxValue = Math.max.apply(null, values);
                     const span = (maxValue - minValue) || 1;
+                    const stops = EARTH_RAMPS[metric] || EARTH_RAMPS.default;
+                    const isPh = metric === 'ph';
                     colorFor = function(props) {
                         const value = props[metric];
                         if (value === null || value === undefined || isNaN(value)) return '#d5d5d5';
-                        return blueRamp((value - minValue) / span);
+                        const fraction = isPh
+                            ? (value - 5.0) / 4.0
+                            : (value - minValue) / span;
+                        return rampColor(stops, fraction);
                     };
                     const cfg = SOIL_METRICS[metric] || { label: metric, unit: '', digits: 1 };
+                    const rangeText = isPh
+                        ? '5.0 (acid) → 7.0 (neutral) → 9.0 (alkaline)'
+                        : fmt(minValue, cfg.digits) + cfg.unit +
+                            ' → ' + fmt(maxValue, cfg.digits) + cfg.unit;
                     legendHtml = '<span class="soil-legend-item">' +
-                        '<span class="soil-gradient" style="background:linear-gradient(90deg,#eef5fb,#1f4e79)"></span>' +
-                        '<span>' + cfg.label + ' ' + fmt(minValue, cfg.digits) + cfg.unit +
-                        ' → ' + fmt(maxValue, cfg.digits) + cfg.unit + '</span></span>';
+                        '<span class="soil-gradient" style="background:' +
+                        rampGradient(stops) + '"></span>' +
+                        '<span>' + cfg.label + ' ' + rangeText + '</span></span>';
                 } else {
                     legendHtml = '<span class="soil-empty">No ' + metric + ' values for this view.</span>';
                 }

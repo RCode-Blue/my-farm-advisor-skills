@@ -1128,3 +1128,260 @@ def load_soil_types(ctx: GrowerContext) -> Optional[dict]:
         f"for {ctx.grower_slug}"
     )
     return result
+
+
+DRAINAGE_ORDER = [
+    "Excessively drained",
+    "Somewhat excessively drained",
+    "Well drained",
+    "Moderately well drained",
+    "Somewhat poorly drained",
+    "Poorly drained",
+    "Very poorly drained",
+]
+
+DRAINAGE_SCORE = {
+    "Excessively drained": 1.0,
+    "Somewhat excessively drained": 0.95,
+    "Well drained": 0.9,
+    "Moderately well drained": 0.8,
+    "Somewhat poorly drained": 0.55,
+    "Poorly drained": 0.3,
+    "Very poorly drained": 0.1,
+}
+
+
+def _drainage_label(value) -> str:
+    """Return a clean drainage-class label for a possibly-missing value."""
+    if value is None:
+        return "Unknown"
+    try:
+        if pd.isna(value):
+            return "Unknown"
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip()
+    return text or "Unknown"
+
+
+def _drainage_component_rows(soil_horizons: Optional[pd.DataFrame]) -> dict:
+    """Index components by field and map unit for area-weighted drainage."""
+    rows = {}
+    if soil_horizons is None or soil_horizons.empty:
+        return rows
+
+    dedup = soil_horizons.drop_duplicates(["field_id", "map_unit", "component"])
+    for _, row in dedup.iterrows():
+        field_id = str(row.get("field_id"))
+        map_unit = str(row.get("map_unit"))
+        component = _drainage_label(row.get("component"))
+        try:
+            component_pct = float(row.get("component_pct"))
+        except (TypeError, ValueError):
+            component_pct = 1.0
+        if not math.isfinite(component_pct) or component_pct <= 0:
+            component_pct = 1.0
+        rows.setdefault(field_id, {}).setdefault(map_unit, []).append(
+            (component_pct, _drainage_label(row.get("drainage")), component)
+        )
+    return rows
+
+
+def _mix_payload(mix_pct: dict) -> list:
+    """Sort a drainage mix by share, then by standard drainage order."""
+
+    def sort_key(item):
+        name, pct = item
+        rank = DRAINAGE_ORDER.index(name) if name in DRAINAGE_ORDER else len(DRAINAGE_ORDER)
+        return (-pct, rank)
+
+    return [
+        {"class": name, "pct": round(pct, 1)}
+        for name, pct in sorted(mix_pct.items(), key=sort_key)
+    ]
+
+
+def load_drainage_profiles(
+    ctx: GrowerContext,
+    soil_horizons: Optional[pd.DataFrame],
+    soil_types: Optional[dict],
+) -> dict:
+    """
+    Area-weighted drainage composition per field and for the whole farm.
+
+    Each component is weighted by the share of its map unit inside the field
+    (polygon area) and by that component's percentage within the map unit.
+    Horizon counts and row order are deliberately ignored: they over-count
+    components with many thin horizons and made every Iowa field look poorly
+    drained simply because its first SSURGO row was a poorly drained component.
+
+    Returns a dict keyed by field_id plus "__all__" with:
+        mix: [{"class": str, "pct": float}, ...]
+        dominant: str
+        dominant_share: float
+        index: float (0-1, higher is better drained)
+        poor_share: float (0-1)
+        dominant_soil: str
+        area: float
+    """
+    profiles = {}
+    if not soil_types:
+        return profiles
+
+    component_rows = _drainage_component_rows(soil_horizons)
+
+    for field_id, collection in soil_types.items():
+        fid = str(field_id)
+        features = collection.get("features") or []
+        unit_share = {}
+        unit_area = {}
+        polygon_fallback = {}
+
+        for feature in features:
+            props = feature.get("properties") or {}
+            map_unit = str(props.get("mukey") or "")
+            try:
+                share = float(props.get("share"))
+            except (TypeError, ValueError):
+                share = 0.0
+            area = _geometry_area(feature.get("geometry"))
+
+            if share > 0 and map_unit:
+                unit_share[map_unit] = unit_share.get(map_unit, 0.0) + share
+            if area > 0 and map_unit:
+                unit_area[map_unit] = unit_area.get(map_unit, 0.0) + area
+            if share > 0:
+                drainage = _drainage_label(props.get("drain"))
+                polygon_fallback[drainage] = polygon_fallback.get(drainage, 0.0) + share
+
+        mix = {}
+        component_mix = {}
+        total = 0.0
+
+        for map_unit, share in unit_share.items():
+            components = component_rows.get(fid, {}).get(map_unit) or []
+            if not components:
+                continue
+            pct_sum = sum(item[0] for item in components) or 1.0
+            for component_pct, drainage, component in components:
+                weight = share * (component_pct / pct_sum)
+                mix[drainage] = mix.get(drainage, 0.0) + weight
+                component_mix[component] = component_mix.get(component, 0.0) + weight
+                total += weight
+
+        if total <= 0:
+            for drainage, share in polygon_fallback.items():
+                mix[drainage] = mix.get(drainage, 0.0) + share
+                total += share
+
+        if total <= 0:
+            continue
+
+        mix_pct = {name: value / total * 100.0 for name, value in mix.items()}
+        dominant = max(
+            mix_pct.items(),
+            key=lambda item: (
+                item[1],
+                # On an exact tie, prefer the more limiting class.
+                DRAINAGE_ORDER.index(item[0])
+                if item[0] in DRAINAGE_ORDER
+                else len(DRAINAGE_ORDER),
+            ),
+        )[0]
+        dominant_soil = (
+            max(component_mix.items(), key=lambda item: item[1])[0]
+            if component_mix
+            else ""
+        )
+        index = sum(
+            pct / 100.0 * DRAINAGE_SCORE.get(name, 0.5)
+            for name, pct in mix_pct.items()
+        )
+        poor_share = sum(
+            pct for name, pct in mix_pct.items() if "poorly" in name.lower()
+        ) / 100.0
+
+        profiles[fid] = {
+            "mix": _mix_payload(mix_pct),
+            "dominant": dominant,
+            "dominant_share": round(mix_pct[dominant], 1),
+            "index": round(index, 3),
+            "poor_share": round(min(1.0, poor_share), 3),
+            "dominant_soil": dominant_soil,
+            "area": sum(unit_area.values()),
+        }
+
+    # Farm-level profile: weight each field by its polygon area, not equally.
+    farm_fields = [
+        str(field["field_id"]) for field in ctx.fields
+        if str(field["field_id"]) in profiles
+    ]
+    if farm_fields:
+        area_total = sum(profiles[fid].get("area") or 0.0 for fid in farm_fields)
+        weights = {
+            fid: ((profiles[fid].get("area") or 0.0) / area_total
+                  if area_total > 0 else 1.0 / len(farm_fields))
+            for fid in farm_fields
+        }
+        farm_mix = {}
+        farm_soil = {}
+        for fid in farm_fields:
+            weight = weights[fid]
+            for item in profiles[fid]["mix"]:
+                farm_mix[item["class"]] = farm_mix.get(item["class"], 0.0) + item["pct"] * weight
+            dominant_soil = profiles[fid].get("dominant_soil")
+            if dominant_soil:
+                farm_soil[dominant_soil] = farm_soil.get(dominant_soil, 0.0) + weight
+
+        mix_total = sum(farm_mix.values()) or 1.0
+        mix_pct = {name: value / mix_total * 100.0 for name, value in farm_mix.items()}
+        dominant = max(mix_pct.items(), key=lambda item: item[1])[0]
+        index = sum(
+            pct / 100.0 * DRAINAGE_SCORE.get(name, 0.5)
+            for name, pct in mix_pct.items()
+        )
+        poor_share = sum(
+            pct for name, pct in mix_pct.items() if "poorly" in name.lower()
+        ) / 100.0
+
+        profiles["__all__"] = {
+            "mix": _mix_payload(mix_pct),
+            "dominant": dominant,
+            "dominant_share": round(mix_pct[dominant], 1),
+            "index": round(index, 3),
+            "poor_share": round(min(1.0, poor_share), 3),
+            "dominant_soil": (
+                max(farm_soil.items(), key=lambda item: item[1])[0]
+                if farm_soil
+                else ""
+            ),
+            "area": area_total,
+        }
+
+    logger.debug(
+        f"Built area-weighted drainage profiles for {len(profiles)} fields/farm "
+        f"({ctx.grower_slug}/{ctx.farm_slug})"
+    )
+    return profiles
+
+
+def apply_drainage_profiles(
+    soil_data: Optional[dict], profiles: Optional[dict]
+) -> Optional[dict]:
+    """Overlay corrected drainage fields on the farm summary rows."""
+    if not soil_data or not profiles:
+        return soil_data
+
+    enriched = {}
+    for field_id, row in soil_data.items():
+        profile = profiles.get(str(field_id))
+        if not profile or not isinstance(row, dict):
+            enriched[field_id] = row
+            continue
+        updated = dict(row)
+        updated["drainage_class"] = profile["dominant"]
+        updated["drainage_index"] = profile["index"]
+        updated["drainage_poor_share"] = profile["poor_share"]
+        updated["drainage_dominant_share"] = profile["dominant_share"]
+        enriched[field_id] = updated
+    return enriched
