@@ -234,6 +234,23 @@ if banned:
     sys.exit(1)
 print(f"✓ Brief: \"{brief['headline']}\" | {len(brief['kpis'])} KPIs, {len(brief['actions'])} actions, 3 figures")
 
+# Trends + KPIs prototype
+from figures import fig_trends_canopy, fig_trends_rain
+from template import _build_trends_html
+trends_html = _build_trends_html(brief)
+if "fig-trends-canopy" not in trends_html or "fig-trends-rain" not in trends_html:
+    print("✗ Trends layout missing figure containers")
+    sys.exit(1)
+if len(brief["kpis"]) != 4:
+    print(f"✗ Trends layout expects 4 KPI tiles, got {len(brief['kpis'])}")
+    sys.exit(1)
+for fn in (fig_trends_canopy, fig_trends_rain):
+    fig = fn(brief)
+    if fig is None or 'http' in fig.to_json().lower():
+        print(f"✗ {fn.__name__} missing or contains URLs")
+        sys.exit(1)
+print(f"✓ Trends + KPIs: 4 tiles, 2 figures, {len(brief['actions'])} actions")
+
 print("\n✓ All validation checks passed")
 PYTEST
 

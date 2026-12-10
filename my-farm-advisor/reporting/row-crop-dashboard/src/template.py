@@ -385,6 +385,7 @@ def render_html(
     drainage_profiles: Optional[dict] = None,
     soil_constraints: Optional[pd.DataFrame] = None,
     field_brief: Optional[dict] = None,
+    brief_style: str = "brief",
 ) -> str:
     """
     Render self-contained HTML dashboard.
@@ -404,6 +405,7 @@ def render_html(
         soil_constraints: optional transparent SSURGO constraint profile
         field_brief: optional grower brief; when set, the brief leads the page
             and the existing sections move into a collapsible appendix
+        brief_style: "brief" (default) or "trends" (Trends + KPIs prototype)
 
     Returns:
         HTML string (self-contained, offline)
@@ -801,6 +803,96 @@ def render_html(
         .brief-action-title { font-size: 14px; font-weight: 600; }
         .brief-action-why { font-size: 13px; color: var(--brief-ink-2); }
         .brief-sources { font-size: 12px; color: var(--brief-ink-3); margin-top: 10px !important; }
+        /* ----- Trends + KPIs prototype ----- */
+        body.trends-page { background: #faf9f5; }
+        body.trends-page .navbar { background: #3f5522; }
+        .trends {
+            --brief-ink: #141413;
+            --brief-ink-2: #3d3d3a;
+            --brief-ink-3: #73726c;
+            --brief-border: rgba(31,30,29,0.15);
+            color: var(--brief-ink);
+            font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            max-width: 900px;
+            margin: 1.5rem auto 2rem;
+        }
+        .trends p { margin: 0; }
+        .trends-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .trends-title { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+        .trends-subtitle { font-size: 13px; color: var(--brief-ink-2); }
+        .trends-card {
+            background: #fff;
+            border: 0.5px solid var(--brief-border);
+            border-radius: 14px;
+            padding: 1.1rem 1.25rem;
+            margin-top: 12px;
+        }
+        .trends-headline-card { background: #f5f4ed; }
+        .trends-eyebrow {
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: var(--brief-ink-3);
+        }
+        .trends-headline {
+            font-family: Georgia, "Times New Roman", serif;
+            font-size: 22px;
+            line-height: 1.35;
+            margin-top: 6px !important;
+        }
+        .trends-card-title { font-size: 17px; font-weight: 600; margin-bottom: 8px !important; }
+        .trends-grid {
+            display: grid;
+            grid-template-columns: 1.6fr 1fr;
+            gap: 14px;
+            align-items: stretch;
+        }
+        .trends-chart-title { font-size: 12px; font-weight: 600; color: var(--brief-ink-2); }
+        .trends-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .trend-tile {
+            position: relative;
+            background: #f5f4ed;
+            border-radius: 10px;
+            padding: 0.7rem 0.75rem;
+        }
+        .trend-icon { position: absolute; top: 8px; right: 8px; color: #6b7f3a; }
+        .trend-value {
+            font-size: 26px;
+            font-weight: 600;
+            line-height: 1.1;
+            font-variant-numeric: tabular-nums;
+            margin-top: 2px !important;
+        }
+        .trend-label { font-size: 12px; font-weight: 500; margin-top: 2px !important; }
+        .trend-sub { font-size: 11px; color: var(--brief-ink-3); margin-top: 2px !important; }
+        .trends-bars {
+            display: grid;
+            grid-template-columns: 1fr 92px;
+            gap: 10px;
+            align-items: end;
+            margin-top: 12px;
+            border-top: 0.5px solid var(--brief-border);
+            padding-top: 10px;
+        }
+        .trends-plant { padding-bottom: 6px; }
+        .trends-plant svg { width: 100%; height: auto; display: block; }
+        @media (max-width: 720px) {
+            .trends-grid, .trends-bars { grid-template-columns: 1fr; }
+            .trends-plant { display: none; }
+        }
+        @media print {
+            .trends { margin-top: 0; }
+            .trends-card, .trends-tiles { break-inside: avoid; box-shadow: none; }
+            body.trends-page { background: #fff; }
+        }
+
         details.appendix {
             background: white;
             border-radius: 8px;
@@ -1759,7 +1851,18 @@ def render_html(
 
     """
 
-    if field_brief:
+    if field_brief and brief_style == "trends":
+        main_body_html = (
+            _build_trends_html(field_brief)
+            + '<details class="appendix" id="appendix">'
+            + '<summary>Field detail, soil data, and methods</summary>'
+            + '<div class="appendix-body">'
+            + _build_brief_drainage_mix_html()
+            + detail_sections_html
+            + _build_methods_html(narrative)
+            + "</div></details>"
+        )
+    elif field_brief:
         main_body_html = (
             _build_field_brief_html(field_brief)
             + '<details class="appendix" id="appendix">'
@@ -1773,6 +1876,7 @@ def render_html(
     else:
         main_body_html = narrative_html + detail_sections_html
 
+    body_class = ' class="trends-page"' if field_brief and brief_style == "trends" else ""
     header_html = "" if field_brief else f"""
     <!-- Header -->
     <div class="header">
@@ -2100,7 +2204,7 @@ def render_html(
         {extra_css}
     </style>
 </head>
-<body>
+<body{body_class}>
     <!-- Navigation -->
     <nav class="navbar">
         <div class="container-lg">
@@ -2147,7 +2251,8 @@ def render_html(
                 const config = name === 'texture'
                     ? {{responsive: true, displayModeBar: true, scrollZoom: true,
                         displaylogo: false, doubleClick: 'reset'}}
-                    : (name === 'brief_season' || name === 'brief_drainage_loss')
+                    : (name === 'brief_season' || name === 'brief_drainage_loss'
+                        || name === 'trends_canopy' || name === 'trends_rain')
                         ? {{responsive: true, displayModeBar: false}}
                         : {{responsive: true, displayModeBar: true}};
                 Plotly.newPlot(el, fig.data, fig.layout, config);
@@ -2165,6 +2270,8 @@ def render_html(
         renderFigure('brief_season', 'fig-brief-season');
         renderFigure('brief_drainage_mix', 'fig-brief-drainage-mix');
         renderFigure('brief_drainage_loss', 'fig-brief-drainage-loss');
+        renderFigure('trends_canopy', 'fig-trends-canopy');
+        renderFigure('trends_rain', 'fig-trends-rain');
 
         const appendix = document.getElementById('appendix');
         if (appendix) {{
@@ -2634,6 +2741,17 @@ BRIEF_ICONS = {
     "alert": (
         '<path d="M12 4l9 16H3z"/><path d="M12 10v4"/><path d="M12 17.2v.1"/>'
     ),
+    "leaf": (
+        '<path d="M20 4c-9 0-15 4-15 11a5 5 0 0 0 5 5c7 0 10-6 10-16z"/>'
+        '<path d="M4 20c2-5 5-8 10-10"/>'
+    ),
+    "sun": (
+        '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/>'
+        '<path d="M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>'
+    ),
+    "layers": (
+        '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 16l9 5 9-5"/>'
+    ),
 }
 
 
@@ -2705,18 +2823,7 @@ def _build_field_brief_html(brief: dict) -> str:
     </div>
     """
 
-    rows = "".join(
-        f"""
-        <div class="brief-action">
-            <span class="brief-action-icon">{_icon(a.get("icon", ""))}</span>
-            <div class="brief-action-body">
-                <p class="brief-action-title">{_esc(a["title"])}</p>
-                <p class="brief-action-why">{_esc(a["why"])}</p>
-            </div>
-            <span class="brief-pill pill-{_esc(a["priority"].lower())}">{_esc(a["priority"])}</span>
-        </div>"""
-        for a in brief.get("actions", [])
-    )
+    rows = _brief_action_rows(brief.get("actions", []))
     actions_html = f"""
     <div class="brief-card">
         <p class="brief-card-title">{_esc(brief["actions_title"])}</p>
@@ -2729,6 +2836,98 @@ def _build_field_brief_html(brief: dict) -> str:
         '<section class="brief" aria-label="Field brief">'
         + header + kpis + season_html + drainage_html + actions_html
         + "</section>"
+    )
+
+
+def _brief_action_rows(actions: list) -> str:
+    """Action rows shared by the brief and trends layouts."""
+    return "".join(
+        f"""
+        <div class="brief-action">
+            <span class="brief-action-icon">{_icon(a.get("icon", ""))}</span>
+            <div class="brief-action-body">
+                <p class="brief-action-title">{_esc(a["title"])}</p>
+                <p class="brief-action-why">{_esc(a["why"])}</p>
+            </div>
+            <span class="brief-pill pill-{_esc(a["priority"].lower())}">{_esc(a["priority"])}</span>
+        </div>"""
+        for a in actions
+    )
+
+
+def _plant_svg() -> str:
+    """Decorative corn/soy illustration for the trends card."""
+    return (
+        '<svg viewBox="0 0 90 130" aria-hidden="true" focusable="false">'
+        '<path d="M45 126V46" stroke="#4f6b2a" stroke-width="3" stroke-linecap="round"/>'
+        '<path d="M45 99c-17 0-26-9-26-23 13 0 26 8 26 23z" fill="#7d9147"/>'
+        '<path d="M45 84c17 0 26-9 26-23-13 0-26 8-26 23z" fill="#6b7f3a"/>'
+        '<path d="M45 66c-14 0-22-8-22-20 11 0 22 7 22 20z" fill="#8ea05a"/>'
+        '<path d="M45 50c0-13 3-20 3-30M45 50c0-13-3-20-3-30" stroke="#b7c48a" '
+        'stroke-width="2" stroke-linecap="round" fill="none"/>'
+        '<circle cx="48" cy="17" r="2.5" fill="#c9b36a"/><circle cx="42" cy="17" r="2.5" fill="#c9b36a"/>'
+        "</svg>"
+    )
+
+
+def _build_trends_html(brief: dict) -> str:
+    """Trends + KPIs prototype: line chart, 2x2 tiles, rainfall bars, actions."""
+    warning_html = ""
+    if brief.get("warning"):
+        warning_html = (
+            f'<span class="brief-pill pill-warning">{_icon("alert", 14)} '
+            f'{_esc(brief["warning"])}</span>'
+        )
+
+    kpis = "".join(
+        f"""
+            <div class="trend-tile">
+                <span class="trend-icon">{_icon(k.get("icon", "leaf"), 18)}</span>
+                <p class="trend-value">{_esc(k["value"])}</p>
+                <p class="trend-label">{_esc(k["label"])}</p>
+                <p class="trend-sub">{_esc(k.get("sub", ""))}</p>
+            </div>"""
+        for k in brief.get("kpis", [])
+    )
+
+    return (
+        '<section class="trends" aria-label="Trends and KPIs">'
+        f"""
+        <div class="trends-top">
+            <div>
+                <p class="trends-title">{_esc(brief["title"])}</p>
+                <p class="trends-subtitle">{_esc(brief["subtitle"])}</p>
+            </div>
+            {warning_html}
+        </div>
+        <div class="trends-card trends-headline-card">
+            <p class="trends-eyebrow">What the last five seasons show</p>
+            <p class="trends-headline">{_esc(brief["headline"])}</p>
+        </div>
+        <div class="trends-card">
+            <p class="trends-card-title">Trends + KPIs</p>
+            <div class="trends-grid">
+                <div class="trends-chart">
+                    <p class="trends-chart-title">Farm canopy (NDVI) by season</p>
+                    <div id="fig-trends-canopy" class="figure-container" style="min-height:210px;"></div>
+                </div>
+                <div class="trends-tiles">{kpis}</div>
+            </div>
+            <div class="trends-bars">
+                <div class="trends-chart">
+                    <p class="trends-chart-title">Growing-season rainfall (mm)</p>
+                    <div id="fig-trends-rain" class="figure-container" style="min-height:230px;"></div>
+                </div>
+                <div class="trends-plant">{_plant_svg()}</div>
+            </div>
+        </div>
+        <div class="trends-card">
+            <p class="trends-card-title">{_esc(brief["actions_title"])}</p>
+            <div class="brief-actions">{_brief_action_rows(brief.get("actions", []))}</div>
+            <p class="brief-sources">{_esc(brief["sources"])}</p>
+        </div>
+        """
+        "</section>"
     )
 
 

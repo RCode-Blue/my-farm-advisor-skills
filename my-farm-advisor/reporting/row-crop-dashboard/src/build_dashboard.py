@@ -38,6 +38,8 @@ from figures import (
     fig_brief_season,
     fig_brief_drainage_mix,
     fig_brief_drainage_loss,
+    fig_trends_canopy,
+    fig_trends_rain,
     _ndvi_year_matrix,
 )
 from brief import build_field_brief
@@ -154,7 +156,7 @@ def build_dashboard(
     )
 
     field_brief = None
-    if layout == "brief":
+    if layout in ("brief", "trends"):
         logger.info("Building field brief...")
         field_brief = build_field_brief(
             ctx, soil_constraints, drainage_profiles, ndvi_matrix,
@@ -162,6 +164,10 @@ def build_dashboard(
         )
         if field_brief is None:
             logger.warning("Field brief unavailable; falling back to standard layout")
+        elif layout == "trends":
+            figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
+            figures_dict["trends_rain"] = fig_trends_rain(field_brief)
+            figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
         else:
             figures_dict["brief_season"] = fig_brief_season(field_brief)
             figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
@@ -195,6 +201,7 @@ def build_dashboard(
         drainage_profiles=drainage_profiles,
         soil_constraints=soil_constraints,
         field_brief=field_brief,
+        brief_style=layout,
         output_dir=output_path.parent,
     )
 
@@ -233,9 +240,10 @@ Examples:
     )
     parser.add_argument(
         "--layout",
-        choices=["standard", "brief"],
+        choices=["standard", "brief", "trends"],
         default="standard",
-        help="Page layout: 'standard' (default) or 'brief' (grower brief first)",
+        help="Page layout: 'standard' (default), 'brief' (grower brief), or "
+             "'trends' (Trends + KPIs prototype)",
     )
     parser.add_argument(
         "-v", "--verbose",

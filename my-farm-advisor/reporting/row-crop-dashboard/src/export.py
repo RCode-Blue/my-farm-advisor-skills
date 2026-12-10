@@ -30,6 +30,7 @@ def export_dashboard_html(
     drainage_profiles: Optional[dict] = None,
     soil_constraints: Optional[pd.DataFrame] = None,
     field_brief: Optional[dict] = None,
+    brief_style: str = "brief",
     output_dir: Path = None,
 ) -> Path:
     """
@@ -48,6 +49,7 @@ def export_dashboard_html(
         drainage_profiles: optional area-weighted drainage composition per field
         soil_constraints: optional transparent SSURGO constraint profile
         field_brief: optional grower brief (enables the brief layout)
+        brief_style: "brief" or "trends" rendering of the brief
         output_dir: destination directory (defaults to data-pipeline grower derived/dashboards)
 
     Returns:
@@ -90,6 +92,7 @@ def export_dashboard_html(
         drainage_profiles=drainage_profiles,
         soil_constraints=soil_constraints,
         field_brief=field_brief,
+        brief_style=brief_style,
     )
 
     # Write to file

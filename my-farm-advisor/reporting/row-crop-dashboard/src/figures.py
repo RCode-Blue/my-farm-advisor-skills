@@ -1261,3 +1261,83 @@ def fig_brief_drainage_mix(brief: Optional[dict]) -> Optional[go.Figure]:
         plot_bgcolor="white",
     )
     return fig
+
+
+# ---------------------------------------------------------------------------
+# Trends + KPIs prototype figures
+# ---------------------------------------------------------------------------
+TRENDS_OLIVE = "#6b7f3a"
+TRENDS_OLIVE_DARK = "#4f6b2a"
+TRENDS_CREAM = "#faf9f5"
+TRENDS_GRID = "#e6e3d8"
+
+
+def _trends_layout(fig: go.Figure, height: int) -> None:
+    fig.update_layout(
+        height=height,
+        margin=dict(t=10, l=6, r=6, b=6),
+        plot_bgcolor=TRENDS_CREAM,
+        paper_bgcolor=TRENDS_CREAM,
+        font=dict(size=12, color="#4a4a45"),
+        showlegend=False,
+    )
+    fig.update_xaxes(showgrid=False, zeroline=False, linecolor=TRENDS_GRID)
+    fig.update_yaxes(gridcolor=TRENDS_GRID, zeroline=False, showline=False)
+
+
+def fig_trends_canopy(brief: Optional[dict]) -> Optional[go.Figure]:
+    """Farm-average canopy by season for the Trends + KPIs card."""
+    rows = ((brief or {}).get("season") or {}).get("rows") or []
+    if len(rows) < 2:
+        return None
+    years = [str(r["year"]) for r in rows]
+    values = [r["ndvi_mean"] for r in rows]
+
+    fig = go.Figure(
+        go.Scatter(
+            x=years,
+            y=values,
+            mode="lines+markers",
+            line=dict(color=TRENDS_OLIVE_DARK, width=2.5, shape="spline", smoothing=0.4),
+            marker=dict(size=9, color=TRENDS_OLIVE_DARK, line=dict(color=TRENDS_CREAM, width=2)),
+            fill="tozeroy",
+            fillcolor="rgba(107,127,58,0.10)",
+            hovertemplate="%{x}: canopy %{y:.2f}<extra></extra>",
+        )
+    )
+    _trends_layout(fig, 210)
+    lo = min(values)
+    hi = max(values)
+    pad = (hi - lo) * 0.35 or 0.05
+    fig.update_yaxes(range=[max(0, lo - pad), hi + pad], tickformat=".2f", nticks=4)
+    fig.update_xaxes(tickfont=dict(size=11), range=[-0.35, len(years) - 0.65])
+    return fig
+
+
+def fig_trends_rain(brief: Optional[dict]) -> Optional[go.Figure]:
+    """Growing-season rainfall by season, latest at top, for the Trends card."""
+    rows = ((brief or {}).get("season") or {}).get("rows") or []
+    rows = [r for r in rows if r.get("precip_mm") is not None]
+    if len(rows) < 2:
+        return None
+    rows = sorted(rows, key=lambda r: r["year"])
+    years = [str(r["year"]) for r in rows]
+    values = [r["precip_mm"] for r in rows]
+    colors = [TRENDS_OLIVE_DARK if r.get("highlight") else TRENDS_OLIVE for r in rows]
+
+    fig = go.Figure(
+        go.Bar(
+            y=years,
+            x=values,
+            orientation="h",
+            marker_color=colors,
+            text=[f"{v:.0f}" for v in values],
+            textposition="outside",
+            cliponaxis=False,
+            hovertemplate="%{y}: %{x:.0f} mm<extra></extra>",
+        )
+    )
+    _trends_layout(fig, 230)
+    fig.update_xaxes(range=[0, max(values) * 1.2], title="mm", showgrid=True, gridcolor=TRENDS_GRID)
+    fig.update_yaxes(tickfont=dict(size=11))
+    return fig

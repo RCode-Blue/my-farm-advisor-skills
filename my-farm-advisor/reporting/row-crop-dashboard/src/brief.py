@@ -243,12 +243,14 @@ def build_field_brief(
                 f"{year_means[latest_year]:.2f})"
             ),
             "hero": True,
+            "icon": "leaf",
         })
     if wettest is not None:
         kpis.append({
             "label": f"{wettest} rainfall",
             "value": f"{rain[wettest]:.0f} mm",
             "sub": f"Wettest of {len(shared_years)} seasons",
+            "icon": "droplet",
         })
     if wettest in heat and others_heat:
         kpis.append({
@@ -258,11 +260,13 @@ def build_field_brief(
                 f"vs {_range(others_heat, '{:.0f}').replace('–', ' to ')} in other seasons "
                 f"(days above 32 °C)"
             ),
+            "icon": "sun",
         })
     kpis.append({
         "label": "Fields mostly wet soil",
         "value": f"{len(drainage_limited)} of {n_fields}",
         "sub": "Poorly drained soil is dominant",
+        "icon": "layers",
     })
 
     # ----- Season chart -----
