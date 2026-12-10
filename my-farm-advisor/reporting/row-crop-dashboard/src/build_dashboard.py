@@ -27,21 +27,32 @@ from data_loader import (
 )
 from regions import get_region
 from scores import compute_soil_health, compute_risk_index
+from constraints import compute_soil_constraints
 from figures import (
     fig_ndvi_variability,
     fig_climate_context,
     fig_field_map,
     fig_soil_comparison,
     fig_texture_triangle,
+    fig_constraint_heatmap,
+    fig_brief_season,
+    fig_brief_drainage_mix,
+    fig_brief_wet_vs_vigor,
     _ndvi_year_matrix,
 )
+from brief import build_field_brief
 from template import render_html
 from export import export_dashboard_html
 
 logger = logging.getLogger(__name__)
 
 
-def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None) -> Path:
+def build_dashboard(
+    grower_slug: str,
+    data_root: Path,
+    output_path: Path = None,
+    layout: str = "standard",
+) -> Path:
     """
     Build and export dashboard HTML for a grower.
 
@@ -49,6 +60,8 @@ def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None)
         grower_slug: grower identifier
         data_root: data-pipeline root directory
         output_path: destination HTML file (optional)
+        layout: "standard" (all sections) or "brief" (grower brief first,
+            existing sections in a collapsible appendix)
 
     Returns:
         Path to output HTML file
@@ -113,6 +126,9 @@ def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None)
         ctx.fields, weather_data, ndvi_data, soil_data, rotation_data
     )
 
+    logger.info("Computing SSURGO soil constraints...")
+    soil_constraints = compute_soil_constraints(ctx.fields, soil_data)
+
     # Build figures
     logger.info("Building figures...")
     figures_dict = {
@@ -127,12 +143,29 @@ def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None)
         "texture": fig_texture_triangle(
             soil_health_scores, texture_data, soil_horizons, soil_restrictions
         ),
+        "constraints": fig_constraint_heatmap(soil_constraints),
     }
 
     # Build narrative
     from narrative import build_narrative
     logger.info("Building narrative...")
-    narrative = build_narrative(ctx, soil_health_scores, risk_scores)
+    narrative = build_narrative(
+        ctx, soil_health_scores, risk_scores, soil_constraints
+    )
+
+    field_brief = None
+    if layout == "brief":
+        logger.info("Building field brief...")
+        field_brief = build_field_brief(
+            ctx, soil_constraints, drainage_profiles, ndvi_matrix,
+            rotation_data, weather_data,
+        )
+        if field_brief is None:
+            logger.warning("Field brief unavailable; falling back to standard layout")
+        else:
+            figures_dict["brief_season"] = fig_brief_season(field_brief)
+            figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
+            figures_dict["brief_wet_vigor"] = fig_brief_wet_vs_vigor(field_brief)
 
     # Determine output path
     if output_path is None:
@@ -160,6 +193,8 @@ def build_dashboard(grower_slug: str, data_root: Path, output_path: Path = None)
         soil_types=soil_types,
         soil_summary=soil_data,
         drainage_profiles=drainage_profiles,
+        soil_constraints=soil_constraints,
+        field_brief=field_brief,
         output_dir=output_path.parent,
     )
 
@@ -197,6 +232,12 @@ Examples:
         help="Output HTML path (defaults to derived/dashboards/row-crop-dashboard.html)",
     )
     parser.add_argument(
+        "--layout",
+        choices=["standard", "brief"],
+        default="standard",
+        help="Page layout: 'standard' (default) or 'brief' (grower brief first)",
+    )
+    parser.add_argument(
         "-v", "--verbose",
         action="store_true",
         help="Enable verbose logging",
@@ -226,7 +267,9 @@ Examples:
     output_path = Path(args.out) if args.out else None
 
     try:
-        output_file = build_dashboard(args.grower, data_root, output_path)
+        output_file = build_dashboard(
+            args.grower, data_root, output_path, layout=args.layout
+        )
         print(f"\n✓ Success! Dashboard exported to:\n  {output_file}")
         sys.exit(0)
     except Exception as e:

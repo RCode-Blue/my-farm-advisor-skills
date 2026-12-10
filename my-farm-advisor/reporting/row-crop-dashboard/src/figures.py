@@ -275,7 +275,7 @@ def fig_field_map(
     fields: list, boundaries: dict, soil_scores: pd.DataFrame, risk_scores: pd.DataFrame, region_config
 ) -> Optional[go.Figure]:
     """
-    Geospatial choropleth of fields colored by Risk Index or Soil Health Score.
+    Geospatial choropleth of fields colored by Risk Index or SSURGO Suitability (custom).
 
     Returns:
         Plotly Figure (GeoJSON inline, no tile token) with Risk⇄Soil dropdown.
@@ -364,9 +364,9 @@ def fig_field_map(
             colorscale="Greens",
             zmin=0, zmax=100,
             marker_line_width=2,
-            colorbar=dict(title="Soil Score", tickvals=[0, 25, 50, 75, 100]),
-            hovertemplate="<b>%{location}</b><br>Soil: %{z:.1f} (rank %{customdata[0]}) <extra></extra>",
-            name="Soil Health",
+            colorbar=dict(title="Suitability", tickvals=[0, 25, 50, 75, 100]),
+            hovertemplate="<b>%{location}</b><br>SSURGO suitability: %{z:.1f} (rank %{customdata[0]}) <extra></extra>",
+            name="SSURGO Suitability",
             visible=False,
         )
     )
@@ -380,7 +380,7 @@ def fig_field_map(
                 x=0.01, y=0.99,
                 buttons=[
                     dict(label="Field Risk Index", method="update", args=[{"visible": [True, False]}, {"title": "Field Risk Index (higher = needs attention)"}]),
-                    dict(label="Soil Health Score", method="update", args=[{"visible": [False, True]}, {"title": "Soil Health Score (higher = better)"}]),
+                    dict(label="SSURGO Suitability (custom)", method="update", args=[{"visible": [False, True]}, {"title": "SSURGO Suitability (custom; higher = better)"}]),
                 ]
             )
         ]
@@ -408,10 +408,11 @@ def fig_soil_comparison(
     fields: list, soil_scores: pd.DataFrame
 ) -> Optional[go.Figure]:
     """
-    Field Soil Comparison: stacked contribution bars.
+    Field SSURGO Suitability (custom): stacked contribution bars.
 
-    Horizontal stacked bars show each field's soil-health points from organic
-    matter, AWC, CEC, drainage, pH, and erosion. Texture now lives in its own
+    Horizontal stacked bars show each field's custom suitability points from
+    organic matter, AWC, CEC, drainage, pH, and erosion. This is a relative
+    screen, not a validated soil-health index. Texture now lives in its own
     dedicated triangle card (see :func:`fig_texture_triangle`).
 
     Returns:
@@ -450,7 +451,7 @@ def fig_soil_comparison(
         )
 
     fig.update_layout(
-        title="Soil Health Component Contributions",
+        title="SSURGO Suitability Contributions (custom, weighted)",
         barmode="stack",
         height=460,
         xaxis_title="Contribution to Score (points)",
@@ -962,5 +963,274 @@ def fig_texture_triangle(
         uirevision="texture",
         plot_bgcolor="white",
         meta={"textureDetail": detail},
+    )
+    return fig
+
+
+def _constraint_cell_text(key: str, value) -> str:
+    """Format a raw indicator value for a heatmap cell."""
+    if value is None:
+        return "-"
+    try:
+        if pd.isna(value):
+            return "-"
+    except (TypeError, ValueError):
+        pass
+    if key == "organic_matter":
+        return f"{float(value):.1f}%"
+    if key == "available_water":
+        return f"{float(value):.0f} cm"
+    if key == "cec":
+        return f"{float(value):.1f}"
+    if key == "ph":
+        return f"{float(value):.2f}"
+    if key == "bulk_density":
+        return f"{float(value):.2f}"
+    return str(value)
+
+
+def fig_constraint_heatmap(constraints) -> Optional[go.Figure]:
+    """
+    Transparent field × indicator constraint heatmap.
+
+    Cells are rated against documented thresholds (adequate / watch /
+    constraint). Values are raw SSURGO estimates; no weights or composite
+    score are applied.
+    """
+    from constraints import INDICATOR_SPECS, STATUS_LABEL, STATUS_SCORE, UNKNOWN
+
+    if constraints is None or constraints.empty:
+        logger.warning("No constraint data for fig_constraint_heatmap")
+        return None
+
+    df = constraints.sort_values(
+        ["constraint_count", "watch_count", "field_id"],
+        ascending=[True, True, True],
+    ).copy()
+
+    labels = [spec["label"] for spec in INDICATOR_SPECS]
+    z_values = []
+    cell_text = []
+    custom = []
+    for _, row in df.iterrows():
+        z_row = []
+        text_row = []
+        custom_row = []
+        for spec in INDICATOR_SPECS:
+            status = row.get(spec["status_col"], UNKNOWN)
+            z_row.append(STATUS_SCORE.get(status))
+            text_row.append(_constraint_cell_text(spec["key"], row.get(spec["value_col"])))
+            custom_row.append(
+                [STATUS_LABEL.get(status, "No data"), spec["good"], spec["watch"], spec["constraint"]]
+            )
+        z_values.append(z_row)
+        cell_text.append(text_row)
+        custom.append(custom_row)
+
+    fig = go.Figure(
+        go.Heatmap(
+            z=z_values,
+            x=labels,
+            y=df["field_id"].tolist(),
+            text=cell_text,
+            customdata=custom,
+            colorscale=[
+                [0.0, "#2e7d32"],
+                [0.5, "#f9a825"],
+                [1.0, "#c62828"],
+            ],
+            zmin=0,
+            zmax=2,
+            xgap=2,
+            ygap=2,
+            texttemplate="%{text}",
+            textfont=dict(size=11, color="#111"),
+            colorbar=dict(
+                title="Rating",
+                tickvals=[0, 1, 2],
+                ticktext=["Adequate", "Watch", "Constraint"],
+                len=0.65,
+            ),
+            hovertemplate=(
+                "<b>%{y}</b><br>%{x}: %{text}<br>"
+                "Rating: %{customdata[0]}<br>"
+                "Adequate: %{customdata[1]}<br>"
+                "Watch: %{customdata[2]}<br>"
+                "Constraint: %{customdata[3]}<extra></extra>"
+            ),
+        )
+    )
+    fig.update_layout(
+        title="SSURGO Soil Constraints (documented thresholds, no weighting)",
+        height=max(320, 36 * len(df) + 130),
+        margin=dict(t=80, l=10, r=10, b=40),
+        xaxis=dict(side="top"),
+        yaxis=dict(autorange="reversed"),
+        plot_bgcolor="white",
+    )
+    return fig
+
+
+# ---------------------------------------------------------------------------
+# Field brief figures
+# ---------------------------------------------------------------------------
+DRAINAGE_ORDER = [
+    ("Very poorly drained", "#1f4e79"),
+    ("Poorly drained", "#3b7dbf"),
+    ("Somewhat poorly drained", "#8fbce6"),
+    ("Moderately well drained", "#d9c79e"),
+    ("Well drained", "#b0894f"),
+]
+
+BRIEF_GROUP_STYLE = {
+    "act": ("Act first: wet and weak", "#c62828"),
+    "next": ("Next: wet", "#ef8a17"),
+    "erosion": ("Erosion-limited", "#6a1b9a"),
+    "other": ("Other fields", "#90a4ae"),
+}
+
+
+def fig_brief_season(brief: Optional[dict]) -> Optional[go.Figure]:
+    """Farm-average NDVI by season with the field range and season rainfall."""
+    season = (brief or {}).get("season")
+    if not season or not season.get("rows"):
+        return None
+    rows = season["rows"]
+    years = [str(r["year"]) for r in rows]
+
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    if any(r.get("precip_mm") is not None for r in rows):
+        fig.add_trace(
+            go.Bar(
+                x=years,
+                y=[r.get("precip_mm") for r in rows],
+                name="Growing-season rain (mm)",
+                marker_color="rgba(59,125,191,0.22)",
+                hovertemplate="%{x}: %{y:.0f} mm rain<extra></extra>",
+            ),
+            secondary_y=True,
+        )
+    fig.add_trace(
+        go.Scatter(
+            x=years + years[::-1],
+            y=[r["ndvi_max"] for r in rows] + [r["ndvi_min"] for r in rows][::-1],
+            fill="toself",
+            fillcolor="rgba(46,125,50,0.15)",
+            line=dict(width=0),
+            name="Range across fields",
+            hoverinfo="skip",
+        ),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=years,
+            y=[r["ndvi_mean"] for r in rows],
+            mode="lines+markers+text",
+            text=[f"{r['ndvi_mean']:.2f}" for r in rows],
+            textposition="top center",
+            line=dict(color="#2e7d32", width=3),
+            marker=dict(size=9),
+            name="Farm-average NDVI",
+            customdata=[[r["ndvi_min"], r["ndvi_max"]] for r in rows],
+            hovertemplate=(
+                "%{x}: farm average %{y:.3f}<br>"
+                "fields %{customdata[0]:.3f}–%{customdata[1]:.3f}<extra></extra>"
+            ),
+        ),
+        secondary_y=False,
+    )
+    fig.update_yaxes(title_text="NDVI (seasonal mean)", secondary_y=False, rangemode="tozero")
+    fig.update_yaxes(title_text="Rain (mm)", secondary_y=True, showgrid=False, rangemode="tozero")
+    fig.update_layout(
+        height=360,
+        margin=dict(t=20, l=10, r=10, b=10),
+        legend=dict(orientation="h", y=-0.15),
+        plot_bgcolor="white",
+        hovermode="x unified",
+    )
+    return fig
+
+
+def fig_brief_drainage_mix(brief: Optional[dict]) -> Optional[go.Figure]:
+    """Stacked area-weighted drainage composition per field, wettest first."""
+    rows = [r for r in (brief or {}).get("fields", []) if r.get("drainage_mix")]
+    if not rows:
+        return None
+    rows = sorted(rows, key=lambda r: r.get("wet_share") or 0)
+    field_ids = [r["field_id"] for r in rows]
+
+    fig = go.Figure()
+    for label, color in DRAINAGE_ORDER:
+        values = []
+        for r in rows:
+            mix = {m["class"]: m["pct"] for m in r["drainage_mix"]}
+            values.append(mix.get(label, 0.0))
+        fig.add_trace(
+            go.Bar(
+                y=field_ids,
+                x=values,
+                orientation="h",
+                name=label,
+                marker_color=color,
+                hovertemplate="%{y}: %{x:.0f}% " + label.lower() + "<extra></extra>",
+            )
+        )
+    fig.add_vline(x=50, line_dash="dot", line_color="#555")
+    fig.update_layout(
+        barmode="stack",
+        height=max(320, 30 * len(rows) + 120),
+        margin=dict(t=10, l=10, r=10, b=10),
+        xaxis=dict(title="Share of field area (%)", range=[0, 100]),
+        legend=dict(orientation="h", y=-0.2, traceorder="normal"),
+        plot_bgcolor="white",
+    )
+    return fig
+
+
+def fig_brief_wet_vs_vigor(brief: Optional[dict]) -> Optional[go.Figure]:
+    """Wet-soil share against latest-season NDVI, colored by action group."""
+    rows = [
+        r for r in (brief or {}).get("fields", [])
+        if r.get("wet_share") is not None and r.get("ndvi_latest") is not None
+    ]
+    if len(rows) < 2:
+        return None
+    latest_year = brief.get("latest_year")
+    median = brief.get("ndvi_median")
+
+    fig = go.Figure()
+    for group, (label, color) in BRIEF_GROUP_STYLE.items():
+        members = [r for r in rows if r.get("group") == group]
+        if not members:
+            continue
+        fig.add_trace(
+            go.Scatter(
+                x=[r["wet_share"] * 100 for r in members],
+                y=[r["ndvi_latest"] for r in members],
+                mode="markers+text",
+                text=[r["field_id"] for r in members],
+                textposition="top center",
+                marker=dict(size=13, color=color, line=dict(color="white", width=1)),
+                name=label,
+                hovertemplate=(
+                    "<b>%{text}</b><br>Wet soils: %{x:.0f}%<br>"
+                    f"NDVI {latest_year}: " + "%{y:.3f}<extra></extra>"
+                ),
+            )
+        )
+    if median is not None:
+        fig.add_hline(
+            y=median, line_dash="dot", line_color="#555",
+            annotation_text="farm median", annotation_position="bottom right",
+        )
+    fig.add_vline(x=80, line_dash="dot", line_color="#555")
+    fig.update_layout(
+        height=380,
+        margin=dict(t=10, l=10, r=10, b=10),
+        xaxis=dict(title="Wet soils: share of field (%)"),
+        yaxis=dict(title=f"NDVI, {latest_year} season"),
+        legend=dict(orientation="h", y=-0.2),
+        plot_bgcolor="white",
     )
     return fig

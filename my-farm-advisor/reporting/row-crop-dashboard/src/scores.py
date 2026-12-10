@@ -36,7 +36,11 @@ def _percentile_rank(series: pd.Series) -> pd.Series:
 
 def compute_soil_health(fields: list, soil_data: Optional[dict]) -> Optional[pd.DataFrame]:
     """
-    Soil Health Score (higher = better).
+    SSURGO Suitability (custom) index (higher = better).
+
+    This is a project-specific weighted composite, not a validated soil-health
+    score. Prefer the transparent constraint profile in ``constraints.py`` for
+    defensible reporting.
 
     Inputs: OM, CEC, AWC, drainage, pH suitability, erosion.
     Within-grower normalization only.

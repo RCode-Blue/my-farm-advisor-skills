@@ -34,9 +34,10 @@ from data_loader import (
     load_soil_restrictions, load_soil_types
 )
 from scores import compute_soil_health, compute_risk_index
+from constraints import compute_soil_constraints, STATUS_LABEL
 from figures import (
     fig_ndvi_variability, fig_climate_context, fig_field_map, fig_soil_comparison,
-    fig_texture_triangle, _ndvi_year_matrix
+    fig_texture_triangle, fig_constraint_heatmap, _ndvi_year_matrix
 )
 
 data_root = Path('/home/coder/my-farm-advisor-runtime/data-pipeline')
@@ -61,13 +62,28 @@ for grower in test_growers:
     # Compute scores
     soil_scores = compute_soil_health(ctx.fields, soil)
     risk_scores = compute_risk_index(ctx.fields, weather, ndvi, soil, rotation)
+    constraints = compute_soil_constraints(ctx.fields, soil)
     
     if soil_scores is None or risk_scores is None:
         print(f"✗ {grower}: scoring failed")
         sys.exit(1)
+    if constraints is None or len(constraints) != len(ctx.fields):
+        print(f"✗ {grower}: constraint profiling failed")
+        sys.exit(1)
     
     if len(soil_scores) != len(ctx.fields) or len(risk_scores) != len(ctx.fields):
         print(f"✗ {grower}: field count mismatch")
+        sys.exit(1)
+
+    valid_status = set(STATUS_LABEL)
+    for col in ["om_status", "awc_status", "cec_status", "ph_status",
+                "drainage_status", "erosion_status"]:
+        bad = set(constraints[col]) - valid_status
+        if bad:
+            print(f"✗ {grower}: invalid {col} values {bad}")
+            sys.exit(1)
+    if constraints["sampling_priority"].tolist() != list(range(1, len(constraints) + 1)):
+        print(f"✗ {grower}: sampling priorities are not 1..N")
         sys.exit(1)
     
     # Check score ranges
@@ -135,23 +151,36 @@ for grower in test_growers:
     else:
         print(f"⚠ Fig 4 (Soil bars): skipped (no data)")
 
+    fig_constraints = fig_constraint_heatmap(constraints)
+    if fig_constraints:
+        figs.append(("Soil Constraints", fig_constraints))
+        json_str = fig_constraints.to_json()
+        if 'http' in json_str.lower():
+            print(f"✗ Constraint figure contains URLs")
+            sys.exit(1)
+        print(f"✓ Fig 5 (Constraints): {len(json_str)//1024} KB "
+              f"({len(constraints)} fields × 6 indicators)")
+    else:
+        print(f"✗ Constraint heatmap missing")
+        sys.exit(1)
+
     horizons = load_soil_horizons(ctx)
-    fig5 = fig_texture_triangle(soil_scores, texture, horizons)
-    if fig5:
-        figs.append(("Texture Triangle", fig5))
-        json_str = fig5.to_json()
+    fig_texture = fig_texture_triangle(soil_scores, texture, horizons)
+    if fig_texture:
+        figs.append(("Texture Triangle", fig_texture))
+        json_str = fig_texture.to_json()
         if 'http' in json_str.lower():
             print(f"✗ Texture figure contains URLs")
             sys.exit(1)
-        detail = fig5.layout.meta.get("textureDetail", {})
+        detail = fig_texture.layout.meta.get("textureDetail", {})
         windows = detail.get("windows", [])
         if len(windows) != 3 or not detail.get("all", {}).get("root"):
             print(f"✗ Texture depth aggregates missing")
             sys.exit(1)
-        print(f"✓ Fig 5 (Texture): {len(json_str)//1024} KB "
+        print(f"✓ Fig 6 (Texture): {len(json_str)//1024} KB "
               f"(12 USDA classes, {len(windows)} depth windows)")
     else:
-        print(f"⚠ Fig 5 (Texture): skipped (no data)")
+        print(f"⚠ Fig 6 (Texture): skipped (no data)")
 
     restrictions = load_soil_restrictions(ctx)
     soil_types = load_soil_types(ctx)
@@ -166,6 +195,38 @@ for grower in test_growers:
     print(f"✓ SSURGO detail: {len(horizons)} horizons, {n_types} polygons, {n_restrictions} restrictions")
 
     print(f"✓ {grower}: {len(figs)} figures generated\n")
+
+# Field brief layout (prototype: Iowa only)
+from data_loader import load_drainage_profiles, apply_drainage_profiles
+from brief import build_field_brief
+from figures import fig_brief_season, fig_brief_drainage_mix, fig_brief_wet_vs_vigor
+
+print(f"{'='*60}\nFIELD BRIEF (ia-grower)\n{'='*60}")
+ctx = load_grower_context('ia-grower', data_root)
+horizons = load_soil_horizons(ctx)
+profiles = load_drainage_profiles(ctx, horizons, load_soil_types(ctx))
+soil = apply_drainage_profiles(load_soil(ctx), profiles)
+brief = build_field_brief(
+    ctx, compute_soil_constraints(ctx.fields, soil), profiles,
+    _ndvi_year_matrix(ctx, load_ndvi(ctx)), load_rotation(ctx), load_weather(ctx),
+)
+if brief is None or not brief.get("headline"):
+    print("✗ Field brief missing")
+    sys.exit(1)
+if len(brief["kpis"]) > 3 or not 3 <= len(brief["actions"]) <= 5:
+    print(f"✗ Brief size off: {len(brief['kpis'])} KPIs, {len(brief['actions'])} actions")
+    sys.exit(1)
+for action in brief["actions"]:
+    missing = [k for k in ("fields", "action", "why", "when", "confidence", "revisit_if") if not action.get(k)]
+    if missing:
+        print(f"✗ Action {action.get('priority')} missing {missing}")
+        sys.exit(1)
+for fn in (fig_brief_season, fig_brief_drainage_mix, fig_brief_wet_vs_vigor):
+    fig = fn(brief)
+    if fig is None or 'http' in fig.to_json().lower():
+        print(f"✗ {fn.__name__} missing or contains URLs")
+        sys.exit(1)
+print(f"✓ Brief: \"{brief['headline']}\" | {len(brief['kpis'])} KPIs, {len(brief['actions'])} actions, 3 figures")
 
 print("\n✓ All validation checks passed")
 PYTEST

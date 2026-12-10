@@ -16,15 +16,15 @@ The Row Crop Intelligence Data Dashboard answers this by:
 ```
 grower/farms/<farm>/fields/<field>/
 ├── soil/ssurgo_soil_types.geojson     → field map
-├── soil/ssurgo_summary.csv            → Soil Health Score inputs
+├── soil/ssurgo_summary.csv            → SSURGO constraint & suitability inputs
 ├── derived/summaries/ndvi_*.json      → NDVI variability
 └── <farm>/derived/tables/*.csv        → weather, rotation
      ↓
 [load_grower_context, load_soil, load_ndvi, load_weather, load_rotation, load_geojson]
      ↓
-[compute_soil_health, compute_risk_index]
+[compute_soil_health, compute_risk_index, compute_soil_constraints]
      ↓
-[fig_ndvi_variability, fig_weather_performance, fig_field_map, fig_soil_comparison]
+[fig_ndvi_variability, fig_weather_performance, fig_field_map, fig_soil_comparison, fig_constraint_heatmap]
      ↓
 [render] → row-crop-dashboard.html (self-contained, offline)
 ```
@@ -43,10 +43,15 @@ grower/farms/<farm>/fields/<field>/
 - Handle missing tables gracefully (None + log reason, never download)
 
 ### Phase 3: Scoring (DONE)
-- `scores.py`: Soil Health Score (OM + CEC + AWC + drainage + pH + erosion → 0–100)
+- `constraints.py`: transparent SSURGO constraint profile (no composite score)
+  - Each indicator rated Adequate / Watch / Constraint against documented thresholds
+  - Primary limiting factor uses a fixed triage order, not weights
+  - Sampling priority is a triage heuristic derived from constraint counts
+- `scores.py`: SSURGO Suitability (custom) index (OM + CEC + AWC + drainage + pH + erosion → 0–100)
   - Weights: OM 30%, AWC 20%, CEC 15%, drainage 15%, pH 10%, erosion 10%
   - Within-grower percentile normalization; zero-variance fields → 0.5 neutral
   - Raw component values included for transparency
+  - Clearly labelled custom/relative; not Cornell CASH or a validated soil-health index
 - `scores.py`: Field Risk Index (NDVI crop-aware gap + drainage + erosion + rotation diversity → 0–100)
   - Weights: NDVI mean 35%, NDVI peak 15%, drainage 20%, erosion 15%, rotation diversity 15%
   - Within-grower percentile normalization; weather is context-only (marked with `context_uniform` flag)
@@ -61,6 +66,9 @@ grower/farms/<farm>/fields/<field>/
 
 ### Phase 5: Rendering & Narrative
 - `template.py`: assemble HTML with Plotly figures, scores, breakdowns
+- `brief.py`: rule-based grower field brief (headline, KPIs, actions) for
+  `--layout brief`; uses threshold flags, drainage mix, and raw NDVI only, never
+  the custom suitability or risk composites
 - Auto-generated narrative explaining top-risk fields, constraints, opportunities
 - Target < ~15 MB
 
@@ -81,17 +89,33 @@ Rationale:
 - Prevents network/auth surprises at runtime
 - Makes the skill's dependencies explicit (data-pipeline runs first)
 
-### Two Transparent Scores
+### Transparent Soil Reporting, Not a Bespoke Health Score
 
-**Soil Health Score** (OM, CEC, AWC, drainage, pH, erosion)
+**SSURGO Soil Constraints** (OM, AWC, CEC, pH, drainage, erosion)
+- Indicator-by-indicator threshold ratings with raw values
+- Primary limiting factor and sampling priority are documented triage rules
+- No arbitrary weights or composite index
+
+**SSURGO Suitability (custom)** (OM, CEC, AWC, drainage, pH, erosion)
 - Survey-based, relative within grower
-- Guides crop potential and sampling priority
+- Retained as a quick screen but clearly labelled custom/non-standard
 
 **Field Risk Index** (NDVI stress, weather, drainage, erosion, rotation)
 - Blends observed stress with inherent constraints
 - Guides management attention
 
-Both carry explicit caveats: relative, not absolute, not a substitute for agronomic advice.
+All carry explicit caveats: relative, not absolute, not a substitute for agronomic advice.
+
+### Why Not a Weighted "Soil Health" Composite
+
+The earlier custom index used fixed weights (OM 30%, AWC 20%, etc.) with no
+external citation. That is a design choice, not a validated standard. For a
+metric that must be defensible to agronomists or regulators, the dashboard now:
+
+1. Reports each indicator against documented thresholds.
+2. Labels the custom index clearly as a relative screen.
+3. Uses the constraint profile to prioritize fields for lab sampling rather than
+   inventing a soil-health score.
 
 ### Region-Aware, No Hardcoding
 

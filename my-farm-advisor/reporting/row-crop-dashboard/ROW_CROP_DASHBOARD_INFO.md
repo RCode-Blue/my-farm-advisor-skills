@@ -33,24 +33,31 @@ This dashboard is built for growers managing multiple fields, showing field-to-f
    - Region-aware units (°F for US, °C for future AU)
 
 3. **Field Map** (Geospatial)
-   - Choropleth colored by Soil Health Score or Risk Index
+   - Choropleth colored by SSURGO Suitability (custom) or Risk Index
    - GeoJSON inline; no external tiles or tokens
 
-4. **Soil Comparison** (Soil/Sustainability)
+4. **SSURGO Suitability (custom)** (Soil/Sustainability)
    - SSURGO properties: OM, CEC, texture, drainage, AWS, pH
-   - Shows which fields have soil constraints
+   - Custom relative index, clearly labelled as non-standard
 
-5. **Scores & Rankings** (Interpretive)
-   - **Soil Health Score:** 0–100 scale (higher = better soil productivity)
+5. **SSURGO Soil Constraints** (Transparent)
+   - Field × indicator heatmap of documented threshold ratings
+   - Primary limiting factor and sampling priority per field
+   - No weights or composite score
+
+6. **Scores & Rankings** (Interpretive)
+   - **SSURGO Suitability (custom):** 0–100 scale (higher = better relative suitability)
      - Components: Organic matter (30%), Available water capacity (20%), CEC (15%), drainage (15%), pH suitability (10%), erosion risk (10%)
      - Method: Within-grower percentile rank (1st field = 100, last = 0); zero-variance fields = 50
      - Raw component values included for transparency
+     - **Not Cornell CASH and not a validated soil-health score**
    - **Field Risk Index:** 0–100 scale (higher = needs management attention)
      - Components: NDVI mean gap vs crop peers (35%), NDVI peak (15%), drainage class (20%), erosion risk (15%), rotation diversity gap (15%)
      - Method: Within-grower percentile rank; zero-variance fields = 50
      - Weather is marked as context-only (uniform across demo fields, not weighted into score)
      - Confidence flags: `ndvi_confidence` = "low" if <3 seasons per crop, else "adequate"
-   - Both are **relative within grower only**, not absolute grades or cross-grower comparisons
+   - Both scored indices are **relative within grower only**, not absolute grades or cross-grower comparisons
+   - **SSURGO Soil Constraints** are not scored; each indicator is rated Adequate / Watch / Constraint against documented thresholds
 
 ### Narrative
 
@@ -63,23 +70,29 @@ Auto-generated interpretation explains:
 
 ### What the scores mean
 
-- **Soil Health Score:** Survey-based measure of soil productivity potential. High score = good OM, drainage, and nutrient-holding capacity. Does not replace 2027 soil sampling.
+- **SSURGO Suitability (custom):** Survey-based relative index of soil productivity potential. High score = good OM, drainage, and nutrient-holding capacity. Not Cornell CASH and does not replace 2027 soil sampling.
+- **SSURGO Soil Constraints:** Each indicator rated against documented thresholds. A "Constraint" is a field to investigate, not a weighted verdict.
 - **Field Risk Index:** Composite of observed stress (NDVI, weather) and inherent constraints (drainage, erosion). Scores are **relative** — the highest-risk field in one grower may be lower-risk than the lowest in another.
 
 ### How to use it
 
 1. Check which fields rank highest on the Risk Index
-2. Verify with field scouting and local knowledge
-3. Use Soil Health Score to match fields to crop potential
-4. Plan sampling, drainage, or conservation practices for low-scoring fields
+2. Review the SSURGO soil-constraint heatmap and primary limiting factors
+3. Verify with field scouting and local knowledge
+4. Use the constraint profile and sampling priority to plan lab sampling
 5. This is **decision support, not a substitution** for agronomic advice
 
 ### Important Caveats
 
-#### Soil Health Score
-- **Survey-based, not current soil testing:** Scores come from SSURGO map units (USDA survey data). They are static and do not reflect recent tillage, amendments, or erosion.
+#### SSURGO Suitability (custom)
+- **Survey-based, not current soil testing:** Values come from SSURGO map units (USDA survey data). They are static and do not reflect recent tillage, amendments, or erosion.
 - **Relative within grower only:** Scores are percentile ranks within your portfolio. A field scoring 60 is good *relative to your other fields*, not an absolute grade.
+- **Not Cornell CASH:** CASH requires lab-measured indicators and cannot be derived from SSURGO.
 - **Does not replace 2027 soil sampling:** Use this to prioritize which fields to sample; actual testing is required for fertilizer recommendations.
+
+#### SSURGO Soil Constraints
+- **Survey estimates, not lab measurements:** Threshold ratings are a triage aid, not a validated soil-health index.
+- **Primary limiting factor uses a fixed tie-break order:** drainage, organic matter, available water, pH, erosion, CEC, bulk density. This is a documented rule, not a scientific weighting.
 
 #### Field Risk Index
 - **NDVI confidence:** When a crop appears in fewer than 3 seasons, that crop's NDVI contribution is flagged as "low-confidence." Use it for context, not as a definitive stress signal.

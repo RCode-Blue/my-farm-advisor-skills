@@ -24,7 +24,7 @@ http://localhost:5000/admin
 Then:
 1. Select a grower from the list
 2. Click **"View Dashboard"**
-3. Explore 5 interactive figures, the SSURGO soil detail card, scores, and narrative
+3. Explore the interactive figures, the SSURGO soil-constraint and detail cards, scores, and narrative
 
 ### Build Dashboard via CLI
 
@@ -34,6 +34,9 @@ python src/build_dashboard.py --grower ia-grower --verbose
 
 # Custom output
 python src/build_dashboard.py --grower il-grower --out /tmp/report.html
+
+# Grower field brief first (headline, KPIs, actions); full detail in an appendix
+python src/build_dashboard.py --grower ia-grower --layout brief
 
 # Batch export all growers
 python scripts/export_all_growers.py --data-root /path/to/data-pipeline --skip-errors
@@ -69,27 +72,36 @@ Exported dashboards are **fully self-contained** (no network required):
    - Interactive choropleth (Risk ⇄ Soil toggle)
    - Click to zoom; hover for details
 
-4. **Soil Comparison** (sustainability)
+4. **SSURGO Suitability (custom)**
    - Stacked components: OM, AWC, CEC, drainage, pH, erosion
-   - Field-to-field comparison
+   - Clearly labelled custom relative screen, not a validated soil-health score
 
-5. **USDA Soil Texture Triangle** (full width)
+5. **SSURGO Soil Constraints** (full width)
+   - Field × indicator heatmap of documented threshold ratings
+   - Primary limiting factor and sampling priority per field
+
+6. **USDA Soil Texture Triangle** (full width)
    - Canonical 12-class pastel triangle
    - Field averages + per-field horizon dropdown
 
-6. **SSURGO Soil Detail** (full width)
+7. **SSURGO Soil Detail** (full width)
    - Per-field summary, series/metric soil-type map, soil-pit depth profile
    - Horizon table, restrictions, and CSV download
 
 ### **Scoring System**
 
-- **Soil Health Score** (0–100, within-grower percentile)
+- **SSURGO Suitability (custom, 0–100, within-grower percentile)**
   - Components: OM (30%), AWC (20%), CEC (15%), drainage (15%), pH (10%), erosion (10%)
+  - Not Cornell CASH and not a validated soil-health score
   
 - **Field Risk Index** (0–100, within-grower percentile)
   - Components: NDVI mean (35%), peak (15%), drainage (20%), erosion (15%), rotation (15%)
 
-Both include raw components, percentile ranks, and confidence flags.
+- **SSURGO Soil Constraints** (no composite score)
+  - Each indicator rated Adequate / Watch / Constraint against documented thresholds
+  - Primary limiting factor and sampling priority are transparent triage rules
+
+Both scored indices include raw components, percentile ranks, and confidence flags.
 
 ### **Admin Features**
 
@@ -128,8 +140,9 @@ Both include raw components, percentile ranks, and confidence flags.
 
 ## Outputs
 
-- **Interactive HTML dashboard** (all 4 figures, scores, narrative)
-- **Score tables** (Soil Health, Risk Index with components)
+- **Interactive HTML dashboard** (all figures, scores, narrative)
+- **Score tables** (SSURGO Suitability custom index, Risk Index with components)
+- **Transparent constraint profile** (no composite weighting)
 - **Narrative blocks** (top-risk fields, opportunities, next steps)
 - **Export-ready static HTML** (self-contained for sharing)
 

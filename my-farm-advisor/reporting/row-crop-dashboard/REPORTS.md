@@ -21,9 +21,9 @@ Reports live in:
 Paste one of these into your browser address bar:
 
 ```
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261209_065708.html
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261209_065711.html
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261209_065715.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261210_032415.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261210_024851.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261210_024855.html
 ```
 
 ### **Option 2: Flask Server**
@@ -42,23 +42,29 @@ Then open: `http://localhost:5000/admin`
 
 | Region | Filename | Size |
 |--------|----------|------|
-| Iowa | `row-crop-dashboard_ia-grower_20261209_065708.html` | 5.2 MB |
-| Illinois | `row-crop-dashboard_il-grower_20261209_065711.html` | 5.0 MB |
-| Nebraska | `row-crop-dashboard_ne-grower_20261209_065715.html` | 5.0 MB |
+| Iowa | `row-crop-dashboard_ia-grower_20261210_032415.html` | 5.2 MB |
+| Illinois | `row-crop-dashboard_il-grower_20261210_024851.html` | 4.9 MB |
+| Nebraska | `row-crop-dashboard_ne-grower_20261210_024855.html` | 5.0 MB |
 
 Sizes are larger than the old exports because the full Plotly.js bundle is now
 inlined (this is what makes the reports truly offline).
 
+The Iowa report uses the **field brief layout** (`--layout brief`): a one-page
+headline, three KPIs, evidence charts, and an action table, with every section
+listed below moved into a collapsible appendix. Illinois and Nebraska use the
+standard layout.
+
 Each report includes:
-- ✅ Dashboard Overview (data-driven summary + top-risk field)
-- ✅ Top Risk Fields, Soil Opportunities, Next Steps, Limitations
+- ✅ Dashboard Overview (data-driven summary + top-risk field; standard layout only)
+- ✅ Top Risk Fields, Soil Constraint Priorities, Custom Suitability Opportunities, Next Steps, Limitations
 - ✅ NDVI Variability (heatmap + crop-adjusted bars)
 - ✅ Climate Context (precip, GDD, heat) — farm-level, context only
-- ✅ Field Map (offline geo map, Risk ⇄ Soil toggle)
-- ✅ Soil Comparison (stacked component bars per field)
+- ✅ Field Map (offline geo map, Risk ⇄ SSURGO Suitability toggle)
+- ✅ SSURGO Suitability (custom) stacked component bars per field
+- ✅ SSURGO Soil Constraints (field × indicator threshold heatmap, primary limiting factor, sampling priority)
 - ✅ USDA Soil Texture Triangle (12-class pastel triangle, root-zone / control-section weighted aggregate by field, zoom, optional horizon overlay with hover callouts)
 - ✅ SSURGO Soil Detail (per-field summary, series/metric soil-type map, soil-pit depth profile, horizon table, restrictions, CSV download)
-- ✅ Score tables for Soil Health and Field Risk
+- ✅ Score tables for SSURGO Suitability (custom) and Field Risk
 - ✅ 100% offline, fully self-contained
 
 ## 🔧 Regenerating Reports
@@ -69,7 +75,8 @@ source /home/coder/my-farm-advisor-runtime/data-pipeline/.venv/bin/activate
 export DATA_PIPELINE_DATA_ROOT=/home/coder/my-farm-advisor-runtime
 
 # Build one grower into reports/ (output filename is timestamped)
-python build_dashboard.py --grower ia-grower --out ../reports/ia-grower.html
+python build_dashboard.py --grower ia-grower --layout brief --out ../reports/ia-grower.html
+python build_dashboard.py --grower il-grower --out ../reports/il-grower.html
 
 # Or batch-export all growers
 python ../scripts/export_all_growers.py \

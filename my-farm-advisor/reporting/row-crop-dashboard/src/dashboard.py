@@ -35,12 +35,14 @@ from data_loader import (
 )
 from regions import get_region
 from scores import compute_soil_health, compute_risk_index
+from constraints import compute_soil_constraints
 from figures import (
     fig_ndvi_variability,
     fig_climate_context,
     fig_field_map,
     fig_soil_comparison,
     fig_texture_triangle,
+    fig_constraint_heatmap,
     _ndvi_year_matrix,
 )
 from template import render_html
@@ -112,6 +114,7 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
     risk_scores = compute_risk_index(
         ctx.fields, weather_data, ndvi_data, soil_data, rotation_data
     )
+    soil_constraints = compute_soil_constraints(ctx.fields, soil_data)
 
     # Build figures
     figures_dict = {
@@ -126,10 +129,13 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
         "texture": fig_texture_triangle(
             soil_health_scores, texture_data, soil_horizons, soil_restrictions
         ),
+        "constraints": fig_constraint_heatmap(soil_constraints),
     }
 
     # Build narrative (interpretation blocks)
-    narrative = build_narrative(ctx, soil_health_scores, risk_scores)
+    narrative = build_narrative(
+        ctx, soil_health_scores, risk_scores, soil_constraints
+    )
 
     # Cache result
     result = {
@@ -142,6 +148,7 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
         "soil_restrictions": soil_restrictions,
         "soil_types": soil_types,
         "soil_summary": soil_data,
+        "soil_constraints": soil_constraints,
     }
     _grower_cache[grower_slug] = result
     
@@ -224,6 +231,7 @@ def dashboard(grower: str):
             soil_restrictions=data["soil_restrictions"],
             soil_types=data["soil_types"],
             soil_summary=data["soil_summary"],
+            soil_constraints=data["soil_constraints"],
         )
         
         return html_content, 200, {"Content-Type": "text/html; charset=utf-8"}
@@ -297,6 +305,7 @@ def api_export():
             soil_restrictions=data["soil_restrictions"],
             soil_types=data["soil_types"],
             soil_summary=data["soil_summary"],
+            soil_constraints=data["soil_constraints"],
             output_dir=Path("/tmp/opencode/exports"),
         )
         

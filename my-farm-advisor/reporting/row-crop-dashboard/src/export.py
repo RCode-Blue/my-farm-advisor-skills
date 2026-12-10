@@ -28,6 +28,8 @@ def export_dashboard_html(
     soil_types: Optional[dict] = None,
     soil_summary: Optional[dict] = None,
     drainage_profiles: Optional[dict] = None,
+    soil_constraints: Optional[pd.DataFrame] = None,
+    field_brief: Optional[dict] = None,
     output_dir: Path = None,
 ) -> Path:
     """
@@ -44,6 +46,8 @@ def export_dashboard_html(
         soil_types: optional per-field soil-type GeoJSON
         soil_summary: optional farm-level SSURGO summary dict
         drainage_profiles: optional area-weighted drainage composition per field
+        soil_constraints: optional transparent SSURGO constraint profile
+        field_brief: optional grower brief (enables the brief layout)
         output_dir: destination directory (defaults to data-pipeline grower derived/dashboards)
 
     Returns:
@@ -84,6 +88,8 @@ def export_dashboard_html(
         soil_types=soil_types,
         soil_summary=soil_summary,
         drainage_profiles=drainage_profiles,
+        soil_constraints=soil_constraints,
+        field_brief=field_brief,
     )
 
     # Write to file
@@ -163,12 +169,14 @@ def bulk_export_growers(
     )
     from regions import get_region
     from scores import compute_soil_health, compute_risk_index
+    from constraints import compute_soil_constraints
     from figures import (
         fig_ndvi_variability,
         fig_climate_context,
         fig_field_map,
         fig_soil_comparison,
         fig_texture_triangle,
+        fig_constraint_heatmap,
         _ndvi_year_matrix,
     )
 
@@ -202,6 +210,7 @@ def bulk_export_growers(
             risk_scores = compute_risk_index(
                 ctx.fields, weather_data, ndvi_data, soil_data, rotation_data
             )
+            soil_constraints = compute_soil_constraints(ctx.fields, soil_data)
 
             # Build figures
             ndvi_matrix = _ndvi_year_matrix(ctx, ndvi_data)
@@ -218,11 +227,14 @@ def bulk_export_growers(
                     soil_health_scores, texture_data, soil_horizons,
                     soil_restrictions
                 ),
+                "constraints": fig_constraint_heatmap(soil_constraints),
             }
 
             # Build narrative
             from narrative import build_narrative
-            narrative = build_narrative(ctx, soil_health_scores, risk_scores)
+            narrative = build_narrative(
+                ctx, soil_health_scores, risk_scores, soil_constraints
+            )
 
             # Export
             output_path = export_dashboard_html(
@@ -236,6 +248,7 @@ def bulk_export_growers(
                 soil_types=soil_types,
                 soil_summary=soil_data,
                 drainage_profiles=drainage_profiles,
+                soil_constraints=soil_constraints,
                 output_dir=output_base_dir / grower_slug,
             )
 

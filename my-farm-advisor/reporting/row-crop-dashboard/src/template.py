@@ -12,6 +12,7 @@ from typing import Optional
 import pandas as pd
 
 from texture import TEXTURE_CLASS_COLORS, classify as classify_texture
+from constraints import STATUS_LABEL, constraint_threshold_rows
 
 try:  # Plotly ships the full JS bundle; inline it for true offline viewing.
     from plotly.offline import get_plotlyjs
@@ -309,6 +310,68 @@ def _build_soil_detail(
 
 
 
+def _status_chip(status: str) -> str:
+    """Colored rating chip for the constraint tables."""
+    key = status if status in STATUS_LABEL else "unknown"
+    label = STATUS_LABEL.get(key, "No data")
+    return f'<span class="constraint-chip constraint-{key}">{label}</span>'
+
+
+def _build_constraint_table_html(constraints: Optional[pd.DataFrame]) -> str:
+    """Per-field primary limiting factor and constraint counts."""
+    if constraints is None or constraints.empty:
+        return '<p class="figure-fallback">No SSURGO constraint data available.</p>'
+
+    ordered = constraints.sort_values("sampling_priority")
+    rows = []
+    for _, row in ordered.iterrows():
+        field_id = _ftext(row.get("field_id"))
+        primary = _ftext(row.get("primary_factor")) or "No data"
+        value = _ftext(row.get("primary_value")) or "-"
+        status = _ftext(row.get("primary_status")) or "unknown"
+        rows.append(
+            "<tr>"
+            f"<td><strong>{field_id}</strong></td>"
+            f"<td>{primary}</td>"
+            f"<td>{value}</td>"
+            f"<td>{_status_chip(status)}</td>"
+            f"<td>{_as_int(row.get('constraint_count'))}</td>"
+            f"<td>{_as_int(row.get('watch_count'))}</td>"
+            f"<td>{_as_int(row.get('sampling_priority'))}</td>"
+            "</tr>"
+        )
+
+    return (
+        '<div class="soil-table-wrap">'
+        '<table class="score-table constraint-table">'
+        "<thead><tr>"
+        "<th>Field</th><th>Primary limiting factor</th><th>Value</th>"
+        "<th>Rating</th><th>Constraints</th><th>Watch</th><th>Sample priority</th>"
+        "</tr></thead><tbody>"
+        + "".join(rows)
+        + "</tbody></table></div>"
+    )
+
+
+def _build_threshold_table_html() -> str:
+    """Reference table of the documented indicator thresholds."""
+    rows = []
+    for item in constraint_threshold_rows():
+        rows.append(
+            "<tr>"
+            f"<td>{item['Indicator']}</td>"
+            f"<td>{item['Adequate']}</td>"
+            f"<td>{item['Watch']}</td>"
+            f"<td>{item['Constraint']}</td>"
+            "</tr>"
+        )
+    return (
+        '<table class="threshold-table">'
+        "<thead><tr><th>Indicator</th><th>Adequate</th><th>Watch</th><th>Constraint</th></tr></thead>"
+        "<tbody>" + "".join(rows) + "</tbody></table>"
+    )
+
+
 def render_html(
     ctx,
     figures: dict,
@@ -320,6 +383,8 @@ def render_html(
     soil_types: Optional[dict] = None,
     soil_summary: Optional[dict] = None,
     drainage_profiles: Optional[dict] = None,
+    soil_constraints: Optional[pd.DataFrame] = None,
+    field_brief: Optional[dict] = None,
 ) -> str:
     """
     Render self-contained HTML dashboard.
@@ -327,7 +392,7 @@ def render_html(
     Args:
         ctx: GrowerContext
         figures: dict of Plotly Figure objects keyed by name:
-            'ndvi', 'climate', 'field_map', 'soil', 'texture'
+            'ndvi', 'climate', 'field_map', 'soil', 'texture', 'constraints'
         soil_health_scores: DataFrame of scores + components
         risk_scores: DataFrame of scores + components
         narrative: dict with interpretation blocks
@@ -336,6 +401,9 @@ def render_html(
         soil_types: optional dict of per-field soil-type GeoJSON
         soil_summary: optional dict of farm-level SSURGO summaries
         drainage_profiles: optional area-weighted drainage composition per field
+        soil_constraints: optional transparent SSURGO constraint profile
+        field_brief: optional grower brief; when set, the brief leads the page
+            and the existing sections move into a collapsible appendix
 
     Returns:
         HTML string (self-contained, offline)
@@ -368,7 +436,7 @@ def render_html(
 
     # Prepare score tables
     soil_table_html = (
-        _dataframe_to_html(soil_health_scores, "Soil Health Scores")
+        _dataframe_to_html(soil_health_scores, "SSURGO Suitability")
         if soil_health_scores is not None
         else "<p>No soil data available</p>"
     )
@@ -377,6 +445,10 @@ def render_html(
         if risk_scores is not None
         else "<p>No risk data available</p>"
     )
+
+    # Transparent constraint profile content.
+    constraint_table_html = _build_constraint_table_html(soil_constraints)
+    threshold_table_html = _build_threshold_table_html()
 
     # Build narrative sections
     narrative_html = _build_narrative_html(narrative)
@@ -633,6 +705,142 @@ def render_html(
             .soil-depth-axis { height: 280px; }
             .soil-column-body { height: 280px; }
         }
+
+        /* ----- Field brief ----- */
+        .brief-hero {
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+            border-top: 6px solid var(--primary-color);
+            padding: 1.75rem 2rem;
+            margin-bottom: 2rem;
+        }
+        .brief-eyebrow {
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            font-size: 0.75rem;
+            font-weight: 700;
+            color: #6c757d;
+        }
+        .brief-headline {
+            font-size: 1.9rem;
+            line-height: 1.2;
+            margin: 0.35rem 0 0.4rem;
+            color: #1e3a5f;
+        }
+        .brief-subhead { font-size: 1.05rem; color: #444; margin: 0 0 1.25rem; }
+        .brief-kpis {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+        .brief-kpi {
+            border-radius: 6px;
+            padding: 0.9rem 1rem;
+            background: var(--light-bg);
+            border-left: 5px solid #90a4ae;
+        }
+        .brief-kpi.tone-bad { border-left-color: #c62828; }
+        .brief-kpi.tone-good { border-left-color: #2e7d32; }
+        .brief-kpi .kpi-value { font-size: 1.8rem; font-weight: 700; color: #1e3a5f; }
+        .brief-kpi .kpi-label { font-size: 0.9rem; color: #555; }
+        .brief-do h3 { margin: 0 0 0.6rem; font-size: 1.05rem; color: #1e3a5f; }
+        .brief-do ol { margin: 0; padding-left: 1.4rem; }
+        .brief-do li { margin-bottom: 0.4rem; line-height: 1.45; }
+        .brief-do .brief-fields { font-weight: 600; color: #1e3a5f; }
+        .brief-confidence {
+            margin-top: 1.1rem;
+            font-size: 0.88rem;
+            color: #555;
+            border-top: 1px solid #e5e5e5;
+            padding-top: 0.75rem;
+        }
+        .brief-takeaway {
+            font-weight: 600;
+            color: #1e3a5f;
+            margin: 0 0 0.75rem;
+            line-height: 1.5;
+        }
+        .brief-step {
+            display: inline-block;
+            background: var(--secondary-color);
+            color: #fff;
+            border-radius: 999px;
+            padding: 0.1rem 0.6rem;
+            margin-right: 0.4rem;
+            font-size: 0.75rem;
+            font-weight: 700;
+            vertical-align: middle;
+        }
+        .action-table td { vertical-align: top; }
+        .action-table td:nth-child(2) { white-space: nowrap; }
+        .confidence-chip {
+            display: inline-block;
+            padding: 0.1rem 0.5rem;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            background: #eceff1;
+            color: #455a64;
+        }
+        .confidence-high { background: #e6f4ea; color: #1b5e20; }
+        .confidence-medium { background: #fff4d6; color: #8a5a00; }
+        details.appendix {
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+            margin-bottom: 2rem;
+        }
+        details.appendix > summary {
+            cursor: pointer;
+            padding: 1rem 1.5rem;
+            font-weight: 600;
+            font-size: 1.1rem;
+            color: var(--primary-color);
+        }
+        details.appendix[open] > summary { border-bottom: 1px solid #e5e5e5; }
+        .appendix-body { padding: 1.5rem 1.5rem 0.5rem; }
+        .methods-list { margin: 0; padding-left: 1.2rem; line-height: 1.6; font-size: 0.92rem; }
+        @media print {
+            details.appendix { display: none; }
+            .brief-hero, .figure-card { box-shadow: none; break-inside: avoid; }
+            .figure-card:hover { transform: none; }
+        }
+
+        /* ----- SSURGO soil constraints ----- */
+        .constraint-chip {
+            display: inline-block;
+            padding: 0.12rem 0.5rem;
+            border-radius: 999px;
+            font-size: 0.74rem;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .constraint-good { background: #e6f4ea; color: #1b5e20; }
+        .constraint-watch { background: #fff4d6; color: #8a5a00; }
+        .constraint-constraint { background: #fde7e7; color: #b71c1c; }
+        .constraint-unknown { background: #eceff1; color: #546e7a; }
+        .constraint-table td, .constraint-table th { white-space: nowrap; }
+        .constraint-badge {
+            display: inline-block;
+            padding: 0.15rem 0.55rem;
+            border-radius: 999px;
+            background: #eceff1;
+            color: #455a64;
+            font-size: 0.74rem;
+            font-weight: 600;
+        }
+        .threshold-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.8rem;
+        }
+        .threshold-table th, .threshold-table td {
+            padding: 0.3rem 0.45rem;
+            border-bottom: 1px solid #e8e8e8;
+            text-align: left;
+        }
     """
 
     texture_card_html = """
@@ -751,6 +959,44 @@ def render_html(
                     "All fields" shows the farm-wide soil-type map; choose a single field for the
                     depth profile, horizon table, and CSV. Depth values are inches.
                 </small>
+            </div>
+        </div>
+    """
+
+    constraint_card_html = f"""
+        <div class="figure-card">
+            <div class="figure-card-header">
+                <div class="card-head-flex">
+                    <h3>🧭 SSURGO Soil Constraints</h3>
+                    <span class="constraint-badge">Documented thresholds · no weighted composite</span>
+                </div>
+            </div>
+            <div class="figure-card-body">
+                <div id="fig-constraints" class="figure-container" style="min-height:420px;"></div>
+                <small class="text-muted">
+                    Each cell is rated against the documented thresholds below. Raw SSURGO
+                    estimates are shown in the cell; hover for the threshold that applies.
+                    A red cell is a constraint to investigate, not a weighted score. The
+                    primary limiting factor is the worst-rated indicator; ties use a fixed
+                    triage order (drainage, organic matter, available water, pH, erosion,
+                    CEC, bulk density). Texture and bulk density are shown in the SSURGO
+                    Soil Detail card below.
+                </small>
+                <div class="row" style="margin-top:1rem;">
+                    <div class="col-lg-7">
+                        <h4>Primary limiting factor</h4>
+                        {constraint_table_html}
+                    </div>
+                    <div class="col-lg-5">
+                        <h4>Thresholds used</h4>
+                        {threshold_table_html}
+                    </div>
+                </div>
+                <div class="caveat-box">
+                    <p>SSURGO values are survey estimates, not lab measurements. These
+                    ratings prioritize scouting and sampling; they are not a validated
+                    soil-health index.</p>
+                </div>
             </div>
         </div>
     """
@@ -1370,6 +1616,144 @@ def render_html(
     soil_script = soil_script.replace("__SOIL_DETAIL_JSON__", soil_detail_js)
     soil_script = soil_script.replace("__TEXTURE_COLORS_JSON__", json.dumps(TEXTURE_CLASS_COLORS))
 
+    risk_caveat = (
+        "Risk combines NDVI stress, soil constraints, and rotation diversity. "
+        "Higher score = more attention needed."
+    )
+    if field_brief:
+        risk_caveat = (
+            "Under review: the NDVI component currently scores stronger canopy as "
+            "higher risk, so this index is not used for the field brief above."
+        )
+
+    detail_sections_html = f"""
+        <!-- Figure Grid (2x2 responsive) -->
+        <div class="row">
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>📈 NDVI Variability</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        <div id="fig-ndvi" class="figure-container"></div>
+                        <small class="text-muted">
+                            Field-by-year vegetation index showing crop-adjusted means.
+                            Low NDVI or high variability may indicate stress or management
+                            differences. Corn/Soybean season counts vary by field; fewer than
+                            three seasons is low-confidence.
+                        </small>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>🌧️ Climate Context</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        <div id="fig-climate" class="figure-container"></div>
+                        <small class="text-muted">
+                            Farm-level weather: growing-season precipitation, GDD units
+                            (heat for maturity), and extreme-temperature days. Weather is
+                            uniform across fields in this demo and shown for context only;
+                            it is not a field-level risk driver.
+                        </small>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row">
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>🗺️ Field Map</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        <div id="fig-map" class="figure-container"></div>
+                        <small class="text-muted">
+                            Offline field map (no map tiles). Use the dropdown in the
+                            figure to switch between Risk Index and SSURGO Suitability
+                            (custom).
+                        </small>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>🗂️ SSURGO Suitability (custom)</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        <div id="fig-soil" class="figure-container"></div>
+                        <small class="text-muted">
+                            Custom weighted index from SSURGO survey data: organic matter,
+                            CEC, available water, drainage class, pH, and erosion risk.
+                            This is a relative screen, not a validated soil-health score.
+                        </small>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Transparent SSURGO constraint profile (full width) -->
+        {constraint_card_html}
+
+        <!-- USDA texture triangle (full width) -->
+        {texture_card_html}
+
+        <!-- SSURGO soil detail (full width) -->
+        {soil_card_html}
+
+        <!-- Scores Tables -->
+        <div class="row">
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>🧮 SSURGO Suitability (custom)</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        {soil_table_html}
+                        <div class="caveat-box">
+                            <p>Custom relative index from USDA SSURGO survey data. This is
+                            a relative screen, not a lab-based soil-health score.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>⚠️ Field Risk Index</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        {risk_table_html}
+                        <div class="caveat-box">
+                            <p>{risk_caveat}</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    """
+
+    if field_brief:
+        main_body_html = (
+            _build_field_brief_html(field_brief)
+            + '<details class="appendix" id="appendix">'
+            + '<summary>Field detail, soil data, and methods</summary>'
+            + '<div class="appendix-body">'
+            + detail_sections_html
+            + _build_methods_html(narrative)
+            + "</div></details>"
+        )
+    else:
+        main_body_html = narrative_html + detail_sections_html
+
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1709,115 +2093,7 @@ def render_html(
     <!-- Main Content -->
     <div class="container-lg" style="padding-bottom: 2rem;">
 
-        <!-- Summary Narrative -->
-        {narrative_html}
-
-        <!-- Figure Grid (2x2 responsive) -->
-        <div class="row">
-            <div class="col-lg-6">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <h3>📈 NDVI Variability</h3>
-                    </div>
-                    <div class="figure-card-body">
-                        <div id="fig-ndvi" class="figure-container"></div>
-                        <small class="text-muted">
-                            Field-by-year vegetation index showing crop-adjusted means.
-                            Low NDVI or high variability may indicate stress or management
-                            differences. Corn/Soybean season counts vary by field; fewer than
-                            three seasons is low-confidence.
-                        </small>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-lg-6">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <h3>🌧️ Climate Context</h3>
-                    </div>
-                    <div class="figure-card-body">
-                        <div id="fig-climate" class="figure-container"></div>
-                        <small class="text-muted">
-                            Farm-level weather: growing-season precipitation, GDD units
-                            (heat for maturity), and extreme-temperature days. Weather is
-                            uniform across fields in this demo and shown for context only;
-                            it is not a field-level risk driver.
-                        </small>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div class="row">
-            <div class="col-lg-6">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <h3>🗺️ Field Map</h3>
-                    </div>
-                    <div class="figure-card-body">
-                        <div id="fig-map" class="figure-container"></div>
-                        <small class="text-muted">
-                            Offline field map (no map tiles). Use the dropdown in the
-                            figure to switch between Risk Index and Soil Health.
-                        </small>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-lg-6">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <h3>🗂️ Soil Comparison</h3>
-                    </div>
-                    <div class="figure-card-body">
-                        <div id="fig-soil" class="figure-container"></div>
-                        <small class="text-muted">
-                            Soil component contributions: organic matter, CEC, available water,
-                            drainage class, pH, and erosion risk. Stacked by field.
-                        </small>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- USDA texture triangle (full width) -->
-        {texture_card_html}
-
-        <!-- SSURGO soil detail (full width) -->
-        {soil_card_html}
-
-        <!-- Scores Tables -->
-        <div class="row">
-            <div class="col-lg-6">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <h3>🌱 Soil Health Scores</h3>
-                    </div>
-                    <div class="figure-card-body">
-                        {soil_table_html}
-                        <div class="caveat-box">
-                            <p>Scores are based on USDA SSURGO soil survey data, within-grower relative ranking.</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-lg-6">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <h3>⚠️ Field Risk Index</h3>
-                    </div>
-                    <div class="figure-card-body">
-                        {risk_table_html}
-                        <div class="caveat-box">
-                            <p>Risk combines NDVI stress, soil constraints, and rotation diversity.
-                            Higher score = more attention needed.</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
+        {main_body_html}
 
     </div>
 
@@ -1843,6 +2119,7 @@ def render_html(
 
         function renderFigure(name, elementId) {{
             const el = document.getElementById(elementId);
+            if (!el) return;
             const fig = figuresData[name];
             if (fig && fig.data && fig.data.length) {{
                 const config = name === 'texture'
@@ -1860,6 +2137,18 @@ def render_html(
         renderFigure('field_map', 'fig-map');
         renderFigure('soil', 'fig-soil');
         renderFigure('texture', 'fig-texture');
+        renderFigure('constraints', 'fig-constraints');
+        renderFigure('brief_season', 'fig-brief-season');
+        renderFigure('brief_drainage_mix', 'fig-brief-drainage-mix');
+        renderFigure('brief_wet_vigor', 'fig-brief-wet-vigor');
+
+        const appendix = document.getElementById('appendix');
+        if (appendix) {{
+            appendix.addEventListener('toggle', () => {{
+                if (!appendix.open) return;
+                appendix.querySelectorAll('.js-plotly-plot').forEach(el => Plotly.Plots.resize(el));
+            }});
+        }}
 
         function initTextureControls() {{
             const depthSelect = document.getElementById('texture-depth-select');
@@ -2160,7 +2449,8 @@ def render_html(
         initTextureControls();
 
         window.addEventListener('resize', () => {{
-            ['fig-ndvi', 'fig-climate', 'fig-map', 'fig-soil', 'fig-texture'].forEach(id => {{
+            ['fig-ndvi', 'fig-climate', 'fig-map', 'fig-soil', 'fig-texture', 'fig-constraints',
+             'fig-brief-season', 'fig-brief-drainage-mix', 'fig-brief-wet-vigor'].forEach(id => {{
                 const el = document.getElementById(id);
                 if (el && el.data) Plotly.Plots.resize(id);
             }});
@@ -2222,17 +2512,36 @@ def _build_narrative_html(narrative: dict) -> str:
             """
         html += "</div>"
 
+    # Constraint priorities
+    if narrative.get("constraint_opportunities"):
+        html += """
+        <div class="narrative-section">
+            <h3>🧭 Soil Constraint Priorities</h3>
+            <p>Fields to investigate first, based on documented SSURGO thresholds:</p>
+        """
+        for field in narrative["constraint_opportunities"]:
+            html += f"""
+            <div class="field-item">
+                <strong>{field['field_id']}</strong> (sample priority {field.get('priority', '-')},
+                {field.get('constraint_count', 0)} constraint(s))
+                <br>
+                <small>Primary limiting factor: {field.get('primary_factor', 'No data')}
+                {field.get('primary_value', '')} ({field.get('primary_status', 'unknown')})</small>
+            </div>
+            """
+        html += "</div>"
+
     # Soil opportunities
     if narrative.get("soil_opportunities"):
         html += """
         <div class="narrative-section">
-            <h3>🌿 Soil Amendment Opportunities</h3>
-            <p>Fields where soil improvement may increase productivity:</p>
+            <h3>🌿 Custom Suitability Opportunities</h3>
+            <p>Fields where soil improvement may increase productivity (custom SSURGO index):</p>
         """
         for field in narrative["soil_opportunities"]:
             html += f"""
             <div class="field-item">
-                <strong>{field['field_id']}</strong> (Soil Score: {field['score']}/100)
+                <strong>{field['field_id']}</strong> (Suitability: {field['score']}/100)
                 <br>
                 <small>{field.get('recommendation', 'Consider soil testing')}</small>
             </div>
@@ -2264,3 +2573,147 @@ def _build_narrative_html(narrative: dict) -> str:
         html += "</div>"
 
     return html
+
+
+def _esc(value) -> str:
+    from html import escape
+    return escape("" if value is None else str(value))
+
+
+def _build_field_brief_html(brief: dict) -> str:
+    """Grower brief: headline, KPIs, first actions, evidence, and action table."""
+    kpi_html = "".join(
+        f'<div class="brief-kpi tone-{_esc(k.get("tone", "neutral"))}">'
+        f'<div class="kpi-value">{_esc(k["value"])}</div>'
+        f'<div class="kpi-label">{_esc(k["label"])}</div></div>'
+        for k in brief.get("kpis", [])
+    )
+
+    actions = brief.get("actions", [])
+    first_html = "".join(
+        f'<li><span class="brief-fields">{_esc(", ".join(a["fields"]))}</span>: '
+        f'{_esc(a["action"])}.</li>'
+        for a in actions[:3]
+    )
+
+    eyebrow = f"{brief.get('next_season', '')} field brief".strip()
+    hero = f"""
+    <section class="brief-hero">
+        <div class="brief-eyebrow">{_esc(eyebrow)}</div>
+        <h2 class="brief-headline">{_esc(brief["headline"])}</h2>
+        <p class="brief-subhead">{_esc(brief["subhead"])}</p>
+        <div class="brief-kpis">{kpi_html}</div>
+        <div class="brief-do">
+            <h3>Do this first</h3>
+            <ol>{first_html}</ol>
+        </div>
+        <div class="brief-confidence"><strong>Confidence:</strong> {_esc(brief["confidence"])}</div>
+    </section>
+    """
+
+    season = brief.get("season")
+    season_html = ""
+    if season:
+        season_html = f"""
+    <div class="figure-card">
+        <div class="figure-card-header">
+            <h3><span class="brief-step">1</span> The season drove canopy, not the field</h3>
+        </div>
+        <div class="figure-card-body">
+            <p class="brief-takeaway">{_esc(season["takeaway"])}</p>
+            <div id="fig-brief-season" class="figure-container" style="min-height:360px;"></div>
+            <small class="text-muted">
+                Line: farm-average seasonal NDVI. Shaded band: lowest to highest field that
+                season. Bars: growing-season rainfall (farm-level). NDVI is a satellite
+                greenness index; it tracks canopy, not yield.
+            </small>
+        </div>
+    </div>
+    """
+
+    drainage = brief.get("drainage")
+    drainage_html = ""
+    if drainage:
+        latest = brief.get("latest_year")
+        drainage_html = f"""
+    <div class="figure-card">
+        <div class="figure-card-header">
+            <h3><span class="brief-step">2</span> The likely driver is drainage</h3>
+        </div>
+        <div class="figure-card-body">
+            <p class="brief-takeaway">{_esc(drainage["takeaway"])}</p>
+            <div class="row">
+                <div class="col-lg-6">
+                    <h4 style="margin:0 0 0.4rem;">Drainage mix by field (wettest at top)</h4>
+                    <div id="fig-brief-drainage-mix" class="figure-container" style="min-height:360px;"></div>
+                </div>
+                <div class="col-lg-6">
+                    <h4 style="margin:0 0 0.4rem;">Wet soils vs. {_esc(latest)} canopy</h4>
+                    <div id="fig-brief-wet-vigor" class="figure-container" style="min-height:360px;"></div>
+                </div>
+            </div>
+            <small class="text-muted">
+                Drainage mix is area-weighted from USDA SSURGO map units and components.
+                "Wet soils" = somewhat poorly + poorly + very poorly drained. Dotted lines mark
+                the 80% wet threshold and the farm-median NDVI. A correlation across ten
+                fields is a lead to check in the field, not proof of cause.
+            </small>
+        </div>
+    </div>
+    """
+
+    rows = []
+    for a in actions:
+        conf = _esc(a.get("confidence", ""))
+        rows.append(
+            "<tr>"
+            f"<td><strong>{a['priority']}</strong></td>"
+            f"<td>{_esc(', '.join(a['fields']))}</td>"
+            f"<td><strong>{_esc(a['action'])}</strong><br><small>{_esc(a['why'])}</small></td>"
+            f"<td>{_esc(a.get('when', ''))}</td>"
+            f'<td><span class="confidence-chip confidence-{conf.lower()}">{conf}</span></td>'
+            f"<td><small>{_esc(a.get('revisit_if', ''))}</small></td>"
+            "</tr>"
+        )
+    actions_html = f"""
+    <div class="figure-card">
+        <div class="figure-card-header">
+            <h3><span class="brief-step">3</span> What to do</h3>
+        </div>
+        <div class="figure-card-body">
+            <div class="soil-table-wrap">
+                <table class="score-table action-table">
+                    <thead><tr>
+                        <th>#</th><th>Fields</th><th>Action and why</th>
+                        <th>When</th><th>Confidence</th><th>Revisit if</th>
+                    </tr></thead>
+                    <tbody>{"".join(rows)}</tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    """
+
+    return hero + season_html + drainage_html + actions_html
+
+
+def _build_methods_html(narrative: dict) -> str:
+    """Methods and limitations for the brief appendix."""
+    items = [
+        "Drainage-limited: the field's area-weighted dominant SSURGO drainage class is "
+        "poorly or very poorly drained.",
+        "Fertility constraint: organic matter, available water, CEC, or pH falls in the "
+        "Constraint band of the documented thresholds in the SSURGO Soil Constraints card.",
+        "Season share: two-way sum-of-squares split of the field × season NDVI table into "
+        "between-season and between-field variation.",
+        "Actions are generated by fixed rules from these flags; the custom suitability "
+        "index and the Field Risk Index are not used in the brief.",
+    ]
+    items += list((narrative or {}).get("caveats", []))
+    lis = "".join(f"<li>{_esc(item)}</li>" for item in items)
+    return f"""
+    <div class="narrative-section">
+        <h3>Methods &amp; limitations</h3>
+        <ul class="methods-list">{lis}</ul>
+    </div>
+    """

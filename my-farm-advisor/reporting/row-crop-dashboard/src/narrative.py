@@ -10,18 +10,24 @@ from typing import Optional
 import pandas as pd
 
 
-def build_narrative(ctx, soil_health: Optional[pd.DataFrame], risk: Optional[pd.DataFrame]) -> dict:
+def build_narrative(
+    ctx,
+    soil_health: Optional[pd.DataFrame],
+    risk: Optional[pd.DataFrame],
+    constraints: Optional[pd.DataFrame] = None,
+) -> dict:
     """
     Build interpretation narrative blocks.
 
     Args:
         ctx: GrowerContext
-        soil_health: Soil Health Score DataFrame (or None)
+        soil_health: custom SSURGO suitability DataFrame (or None)
         risk: Field Risk Index DataFrame (or None)
+        constraints: transparent SSURGO constraint-profile DataFrame (or None)
 
     Returns:
         dict with keys: 'summary', 'top_risk_fields',
-        'soil_opportunities', 'next_actions', 'caveats'
+        'soil_opportunities', 'constraint_opportunities', 'next_actions', 'caveats'
     """
     farm_metadata = getattr(ctx, "farm_metadata", {}) or {}
     grower_slug = getattr(ctx, "grower_slug", "grower")
@@ -39,7 +45,8 @@ def build_narrative(ctx, soil_health: Optional[pd.DataFrame], risk: Optional[pd.
 
     caveats = [
         "Soil data is from the USDA SSURGO survey; it is not current soil testing.",
-        "Scores are within-grower relative rankings, not absolute grades.",
+        "The SSURGO soil-constraint card uses documented thresholds, not a weighted composite.",
+        "The custom SSURGO suitability index is a relative screen, not a validated soil-health score.",
         "NDVI is from satellite imagery; ground-truth with field scouting.",
         "Weather is farm-level and uniform across fields in this demo (context only).",
         "This dashboard supports planning; use agronomic advice for final decisions.",
@@ -48,8 +55,9 @@ def build_narrative(ctx, soil_health: Optional[pd.DataFrame], risk: Optional[pd.
     summary = (
         f"This dashboard summarizes {len(fields)} field(s) at {display_name} "
         f"({region_label}) across the available seasons. The Field Risk Index shows "
-        f"where NDVI stress, soil constraints, and rotation gaps concentrate, while the "
-        f"Soil Health Score ranks relative soil quality."
+        f"where NDVI stress, soil constraints, and rotation gaps concentrate. The "
+        f"SSURGO soil-constraint profile flags limiting soil properties without "
+        f"combining them into a weighted score."
     )
 
     top_risk_fields = []
@@ -75,6 +83,27 @@ def build_narrative(ctx, soil_health: Optional[pd.DataFrame], risk: Optional[pd.
             f"(risk {top['risk_score']}/100)."
         )
 
+    constraint_opportunities = []
+    if constraints is not None and not constraints.empty:
+        prioritized = constraints.sort_values("sampling_priority").head(3)
+        for _, row in prioritized.iterrows():
+            constraint_opportunities.append(
+                {
+                    "field_id": row["field_id"],
+                    "priority": int(row["sampling_priority"]),
+                    "primary_factor": row["primary_factor"],
+                    "primary_value": row["primary_value"],
+                    "primary_status": row["primary_status"],
+                    "constraint_count": int(row["constraint_count"]),
+                }
+            )
+        if constraint_opportunities:
+            top = constraint_opportunities[0]
+            summary += (
+                f" First field to investigate: {top['field_id']} "
+                f"({top['primary_factor']} {top['primary_value']})."
+            )
+
     soil_opportunities = []
     if (
         soil_health is not None
@@ -89,23 +118,14 @@ def build_narrative(ctx, soil_health: Optional[pd.DataFrame], risk: Optional[pd.
                 "field_id": row["field_id"],
                 "score": round(float(row["soil_health_score"]), 1),
                 "recommendation": (
-                    "Lowest relative soil health; prioritize soil testing and "
-                    "amendment or rotation planning."
+                    "Lowest custom SSURGO suitability; prioritize soil testing, "
+                    "drainage review, and amendment or rotation planning."
                 ),
             })
-        best = soil_health.sort_values(
-            "soil_health_score", ascending=False
-        ).iloc[0]
-        worst = soil_sorted.iloc[0]
-        summary += (
-            f" Soil health ranges from {round(float(worst['soil_health_score']), 1)} "
-            f"({worst['field_id']}) to {round(float(best['soil_health_score']), 1)} "
-            f"({best['field_id']})."
-        )
 
     next_actions = [
-        "Scout the top-risk fields first for pest, disease, and drainage issues.",
-        "Schedule soil testing for the lowest-scoring fields before amending.",
+        "Review the SSURGO soil-constraint card and confirm flagged factors with field scouting.",
+        "Schedule soil testing for fields with multiple constraints before amending.",
         "Review rotation history for opportunities to diversify low-scoring fields.",
         "Track the next growing season's weather window for GDD accumulation and heat stress.",
     ]
@@ -114,6 +134,7 @@ def build_narrative(ctx, soil_health: Optional[pd.DataFrame], risk: Optional[pd.
         "summary": summary,
         "top_risk_fields": top_risk_fields,
         "soil_opportunities": soil_opportunities,
+        "constraint_opportunities": constraint_opportunities,
         "next_actions": next_actions,
         "caveats": caveats,
     }
