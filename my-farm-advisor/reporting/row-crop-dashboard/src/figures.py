@@ -1074,6 +1074,12 @@ def fig_constraint_heatmap(constraints) -> Optional[go.Figure]:
 # ---------------------------------------------------------------------------
 # Field brief figures
 # ---------------------------------------------------------------------------
+BRIEF_BLUE = "#257de0"
+BRIEF_ORANGE = "#f47230"
+BRIEF_GRAY = "#a3a3a3"
+BRIEF_INK = "#666666"
+BRIEF_GRID = "#e7e7e7"
+
 DRAINAGE_ORDER = [
     ("Very poorly drained", "#1f4e79"),
     ("Poorly drained", "#3b7dbf"),
@@ -1082,45 +1088,51 @@ DRAINAGE_ORDER = [
     ("Well drained", "#b0894f"),
 ]
 
-BRIEF_GROUP_STYLE = {
-    "act": ("Act first: wet and weak", "#c62828"),
-    "next": ("Next: wet", "#ef8a17"),
-    "erosion": ("Erosion-limited", "#6a1b9a"),
-    "other": ("Other fields", "#90a4ae"),
-}
+
+def _brief_layout(fig: go.Figure, height: int) -> None:
+    fig.update_layout(
+        height=height,
+        margin=dict(t=10, l=10, r=10, b=10),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        font=dict(size=12, color=BRIEF_INK),
+        showlegend=False,
+    )
+    fig.update_xaxes(showgrid=False, zeroline=False, linecolor=BRIEF_GRID)
+    fig.update_yaxes(gridcolor=BRIEF_GRID, zeroline=False, showline=False)
 
 
 def fig_brief_season(brief: Optional[dict]) -> Optional[go.Figure]:
-    """Farm-average NDVI by season with the field range and season rainfall."""
+    """Farm-average NDVI by season (top) and growing-season rainfall (bottom)."""
     season = (brief or {}).get("season")
     if not season or not season.get("rows"):
         return None
     rows = season["rows"]
     years = [str(r["year"]) for r in rows]
+    has_rain = any(r.get("precip_mm") is not None for r in rows)
 
-    fig = make_subplots(specs=[[{"secondary_y": True}]])
-    if any(r.get("precip_mm") is not None for r in rows):
-        fig.add_trace(
-            go.Bar(
-                x=years,
-                y=[r.get("precip_mm") for r in rows],
-                name="Growing-season rain (mm)",
-                marker_color="rgba(59,125,191,0.22)",
-                hovertemplate="%{x}: %{y:.0f} mm rain<extra></extra>",
-            ),
-            secondary_y=True,
-        )
+    fig = make_subplots(
+        rows=2 if has_rain else 1,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.14,
+        row_heights=[0.58, 0.42] if has_rain else [1.0],
+        subplot_titles=(
+            ("Farm-average canopy (NDVI)", "Growing-season rainfall (mm)")
+            if has_rain else ("Farm-average canopy (NDVI)",)
+        ),
+    )
     fig.add_trace(
         go.Scatter(
             x=years + years[::-1],
             y=[r["ndvi_max"] for r in rows] + [r["ndvi_min"] for r in rows][::-1],
             fill="toself",
-            fillcolor="rgba(46,125,50,0.15)",
+            fillcolor="rgba(37,125,224,0.10)",
+            mode="lines",
             line=dict(width=0),
-            name="Range across fields",
             hoverinfo="skip",
         ),
-        secondary_y=False,
+        row=1, col=1,
     )
     fig.add_trace(
         go.Scatter(
@@ -1129,35 +1141,98 @@ def fig_brief_season(brief: Optional[dict]) -> Optional[go.Figure]:
             mode="lines+markers+text",
             text=[f"{r['ndvi_mean']:.2f}" for r in rows],
             textposition="top center",
-            line=dict(color="#2e7d32", width=3),
-            marker=dict(size=9),
-            name="Farm-average NDVI",
+            line=dict(color=BRIEF_BLUE, width=2.5),
+            marker=dict(size=9, color=BRIEF_BLUE, line=dict(color="white", width=2)),
             customdata=[[r["ndvi_min"], r["ndvi_max"]] for r in rows],
             hovertemplate=(
-                "%{x}: farm average %{y:.3f}<br>"
-                "fields %{customdata[0]:.3f}–%{customdata[1]:.3f}<extra></extra>"
+                "%{x}: farm average %{y:.2f}<br>"
+                "fields %{customdata[0]:.2f}–%{customdata[1]:.2f}<extra></extra>"
             ),
         ),
-        secondary_y=False,
+        row=1, col=1,
     )
-    fig.update_yaxes(title_text="NDVI (seasonal mean)", secondary_y=False, rangemode="tozero")
-    fig.update_yaxes(title_text="Rain (mm)", secondary_y=True, showgrid=False, rangemode="tozero")
-    fig.update_layout(
-        height=360,
-        margin=dict(t=20, l=10, r=10, b=10),
-        legend=dict(orientation="h", y=-0.15),
-        plot_bgcolor="white",
-        hovermode="x unified",
+    if has_rain:
+        fig.add_trace(
+            go.Bar(
+                x=years,
+                y=[r.get("precip_mm") for r in rows],
+                marker_color=[BRIEF_BLUE if r.get("highlight") else BRIEF_GRAY for r in rows],
+                text=[f"{r['precip_mm']:.0f}" if r.get("precip_mm") is not None else "" for r in rows],
+                textposition="outside",
+                cliponaxis=False,
+                hovertemplate="%{x}: %{y:.0f} mm<extra></extra>",
+            ),
+            row=2, col=1,
+        )
+    _brief_layout(fig, 380 if has_rain else 240)
+    fig.update_layout(margin=dict(t=30, l=10, r=10, b=10))
+    fig.update_annotations(font=dict(size=13, color="#333"), x=0, xanchor="left")
+    lo = min(r["ndvi_min"] for r in rows)
+    hi = max(r["ndvi_max"] for r in rows)
+    pad = (hi - lo) * 0.25 or 0.05
+    fig.update_yaxes(range=[lo - pad, hi + pad], tickformat=".2f", row=1, col=1)
+    if has_rain:
+        top = max(r.get("precip_mm") or 0 for r in rows)
+        fig.update_yaxes(range=[0, top * 1.25], row=2, col=1)
+    return fig
+
+
+def fig_brief_drainage_loss(brief: Optional[dict]) -> Optional[go.Figure]:
+    """Poorly drained share against wet-year canopy loss, one dot per field."""
+    drainage = (brief or {}).get("drainage")
+    rows = [
+        r for r in (brief or {}).get("fields", [])
+        if r.get("poor_share") is not None and r.get("drop") is not None
+    ]
+    if not drainage or len(rows) < 2:
+        return None
+    year = drainage["drop_year"]
+
+    fig = go.Figure()
+    for highlighted in (False, True):
+        members = [r for r in rows if bool(r.get("highlight")) == highlighted]
+        if not members:
+            continue
+        fig.add_trace(
+            go.Scatter(
+                x=[r["poor_share"] * 100 for r in members],
+                y=[r["drop"] for r in members],
+                mode="markers+text" if highlighted else "markers",
+                text=[r["field_id"] for r in members],
+                textposition="middle left",
+                textfont=dict(color="#333"),
+                marker=dict(
+                    size=14 if highlighted else 11,
+                    color=BRIEF_ORANGE if highlighted else BRIEF_GRAY,
+                    line=dict(color="white", width=2),
+                ),
+                hovertemplate=(
+                    "<b>%{text}</b><br>%{x:.0f}% poorly drained<br>"
+                    f"NDVI {year - 1}→{year}: " + "−%{y:.3f}<extra></extra>"
+                ),
+            )
+        )
+    _brief_layout(fig, 320)
+    xs = [r["poor_share"] * 100 for r in rows]
+    fig.update_xaxes(
+        title="Poorly or very poorly drained (% of field)",
+        range=[max(0, min(xs) - 12), min(100, max(xs) + 6)],
+        showgrid=True, gridcolor=BRIEF_GRID,
+    )
+    top = max(r["drop"] for r in rows)
+    fig.update_yaxes(
+        title=f"NDVI drop {year - 1} to {year}", tickformat=".2f",
+        range=[min(0, min(r["drop"] for r in rows)), top * 1.15 if top > 0 else 0.05],
     )
     return fig
 
 
 def fig_brief_drainage_mix(brief: Optional[dict]) -> Optional[go.Figure]:
-    """Stacked area-weighted drainage composition per field, wettest first."""
+    """Stacked area-weighted drainage composition per field, wettest at top."""
     rows = [r for r in (brief or {}).get("fields", []) if r.get("drainage_mix")]
     if not rows:
         return None
-    rows = sorted(rows, key=lambda r: r.get("wet_share") or 0)
+    rows = sorted(rows, key=lambda r: r.get("poor_share") or 0)
     field_ids = [r["field_id"] for r in rows]
 
     fig = go.Figure()
@@ -1183,54 +1258,6 @@ def fig_brief_drainage_mix(brief: Optional[dict]) -> Optional[go.Figure]:
         margin=dict(t=10, l=10, r=10, b=10),
         xaxis=dict(title="Share of field area (%)", range=[0, 100]),
         legend=dict(orientation="h", y=-0.2, traceorder="normal"),
-        plot_bgcolor="white",
-    )
-    return fig
-
-
-def fig_brief_wet_vs_vigor(brief: Optional[dict]) -> Optional[go.Figure]:
-    """Wet-soil share against latest-season NDVI, colored by action group."""
-    rows = [
-        r for r in (brief or {}).get("fields", [])
-        if r.get("wet_share") is not None and r.get("ndvi_latest") is not None
-    ]
-    if len(rows) < 2:
-        return None
-    latest_year = brief.get("latest_year")
-    median = brief.get("ndvi_median")
-
-    fig = go.Figure()
-    for group, (label, color) in BRIEF_GROUP_STYLE.items():
-        members = [r for r in rows if r.get("group") == group]
-        if not members:
-            continue
-        fig.add_trace(
-            go.Scatter(
-                x=[r["wet_share"] * 100 for r in members],
-                y=[r["ndvi_latest"] for r in members],
-                mode="markers+text",
-                text=[r["field_id"] for r in members],
-                textposition="top center",
-                marker=dict(size=13, color=color, line=dict(color="white", width=1)),
-                name=label,
-                hovertemplate=(
-                    "<b>%{text}</b><br>Wet soils: %{x:.0f}%<br>"
-                    f"NDVI {latest_year}: " + "%{y:.3f}<extra></extra>"
-                ),
-            )
-        )
-    if median is not None:
-        fig.add_hline(
-            y=median, line_dash="dot", line_color="#555",
-            annotation_text="farm median", annotation_position="bottom right",
-        )
-    fig.add_vline(x=80, line_dash="dot", line_color="#555")
-    fig.update_layout(
-        height=380,
-        margin=dict(t=10, l=10, r=10, b=10),
-        xaxis=dict(title="Wet soils: share of field (%)"),
-        yaxis=dict(title=f"NDVI, {latest_year} season"),
-        legend=dict(orientation="h", y=-0.2),
         plot_bgcolor="white",
     )
     return fig

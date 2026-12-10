@@ -199,7 +199,8 @@ for grower in test_growers:
 # Field brief layout (prototype: Iowa only)
 from data_loader import load_drainage_profiles, apply_drainage_profiles
 from brief import build_field_brief
-from figures import fig_brief_season, fig_brief_drainage_mix, fig_brief_wet_vs_vigor
+from figures import fig_brief_season, fig_brief_drainage_mix, fig_brief_drainage_loss
+from template import _build_field_brief_html
 
 print(f"{'='*60}\nFIELD BRIEF (ia-grower)\n{'='*60}")
 ctx = load_grower_context('ia-grower', data_root)
@@ -213,19 +214,24 @@ brief = build_field_brief(
 if brief is None or not brief.get("headline"):
     print("✗ Field brief missing")
     sys.exit(1)
-if len(brief["kpis"]) > 3 or not 3 <= len(brief["actions"]) <= 5:
+if len(brief["kpis"]) != 4 or not 3 <= len(brief["actions"]) <= 5:
     print(f"✗ Brief size off: {len(brief['kpis'])} KPIs, {len(brief['actions'])} actions")
     sys.exit(1)
 for action in brief["actions"]:
-    missing = [k for k in ("fields", "action", "why", "when", "confidence", "revisit_if") if not action.get(k)]
-    if missing:
-        print(f"✗ Action {action.get('priority')} missing {missing}")
+    missing = [k for k in ("icon", "title", "why", "priority") if not action.get(k)]
+    if missing or action.get("priority") not in ("High", "Medium", "Low"):
+        print(f"✗ Action {action.get('rank')} missing {missing} or bad priority")
         sys.exit(1)
-for fn in (fig_brief_season, fig_brief_drainage_mix, fig_brief_wet_vs_vigor):
+for fn in (fig_brief_season, fig_brief_drainage_mix, fig_brief_drainage_loss):
     fig = fn(brief)
     if fig is None or 'http' in fig.to_json().lower():
         print(f"✗ {fn.__name__} missing or contains URLs")
         sys.exit(1)
+brief_html = _build_field_brief_html(brief).lower()
+banned = [w for w in ("http://", "https://", "risk index", "suitability", "°f", " in/in") if w in brief_html]
+if banned:
+    print(f"✗ Brief HTML contains {banned}")
+    sys.exit(1)
 print(f"✓ Brief: \"{brief['headline']}\" | {len(brief['kpis'])} KPIs, {len(brief['actions'])} actions, 3 figures")
 
 print("\n✓ All validation checks passed")

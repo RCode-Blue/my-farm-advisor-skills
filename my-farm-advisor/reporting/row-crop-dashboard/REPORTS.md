@@ -21,7 +21,7 @@ Reports live in:
 Paste one of these into your browser address bar:
 
 ```
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261210_034209.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261210_040234.html
 file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261210_034213.html
 file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261210_034217.html
 ```
@@ -42,17 +42,17 @@ Then open: `http://localhost:5000/admin`
 
 | Region | Filename | Size |
 |--------|----------|------|
-| Iowa | `row-crop-dashboard_ia-grower_20261210_034209.html` | 5.2 MB |
+| Iowa | `row-crop-dashboard_ia-grower_20261210_040234.html` | 5.2 MB |
 | Illinois | `row-crop-dashboard_il-grower_20261210_034213.html` | 4.9 MB |
 | Nebraska | `row-crop-dashboard_ne-grower_20261210_034217.html` | 5.0 MB |
 
 Sizes are larger than the old exports because the full Plotly.js bundle is now
 inlined (this is what makes the reports truly offline).
 
-The Iowa report uses the **field brief layout** (`--layout brief`): a one-page
-headline, three KPIs, evidence charts, and an action table, with every section
-listed below moved into a collapsible appendix. Illinois and Nebraska use the
-standard layout.
+The Iowa report uses the **field brief layout** (`--layout brief`): a grower
+page with one headline, four KPI tiles, two evidence charts, and a prioritized
+action list, with every section listed below moved into a collapsible appendix
+(appended when printed). Illinois and Nebraska use the standard layout.
 
 Each report includes:
 - ✅ Dashboard Overview (data-driven summary + top-risk field; standard layout only)

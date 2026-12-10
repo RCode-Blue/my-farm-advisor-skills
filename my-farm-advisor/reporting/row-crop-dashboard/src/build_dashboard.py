@@ -37,7 +37,7 @@ from figures import (
     fig_constraint_heatmap,
     fig_brief_season,
     fig_brief_drainage_mix,
-    fig_brief_wet_vs_vigor,
+    fig_brief_drainage_loss,
     _ndvi_year_matrix,
 )
 from brief import build_field_brief
@@ -165,7 +165,7 @@ def build_dashboard(
         else:
             figures_dict["brief_season"] = fig_brief_season(field_brief)
             figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
-            figures_dict["brief_wet_vigor"] = fig_brief_wet_vs_vigor(field_brief)
+            figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
 
     # Determine output path
     if output_path is None:

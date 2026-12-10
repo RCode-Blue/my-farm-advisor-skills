@@ -707,85 +707,100 @@ def render_html(
         }
 
         /* ----- Field brief ----- */
-        .brief-hero {
-            background: white;
+        .brief {
+            --brief-ink: #141413;
+            --brief-ink-2: #3d3d3a;
+            --brief-ink-3: #73726c;
+            --brief-border: rgba(31,30,29,0.15);
+            --brief-tile: #f5f4ed;
+            font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            color: var(--brief-ink);
+            max-width: 900px;
+            margin: 1.5rem auto 2rem;
+        }
+        .brief p { margin: 0; }
+        .brief-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .brief-title { font-size: 20px; font-weight: 600; }
+        .brief-subtitle { font-size: 13px; color: var(--brief-ink-2); }
+        .brief-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 12px;
+            font-weight: 500;
+            padding: 2px 8px;
             border-radius: 8px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-            border-top: 6px solid var(--primary-color);
-            padding: 1.75rem 2rem;
-            margin-bottom: 2rem;
+            white-space: nowrap;
         }
-        .brief-eyebrow {
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            font-size: 0.75rem;
-            font-weight: 700;
-            color: #6c757d;
+        .pill-warning, .pill-medium { background: #f6eedf; color: #5a4815; }
+        .pill-high { background: #f7ecec; color: #7f2c28; }
+        .pill-low { background: #f0efea; color: #3d3d3a; }
+        .brief-card {
+            background: #fff;
+            border: 0.5px solid var(--brief-border);
+            border-radius: 12px;
+            padding: 1rem 1.25rem;
+            margin-top: 12px;
         }
+        .brief-label { font-size: 13px; color: var(--brief-ink-2); }
         .brief-headline {
-            font-size: 1.9rem;
-            line-height: 1.2;
-            margin: 0.35rem 0 0.4rem;
-            color: #1e3a5f;
+            font-family: Georgia, "Times New Roman", serif;
+            font-size: 22px;
+            line-height: 1.35;
+            margin-top: 6px !important;
         }
-        .brief-subhead { font-size: 1.05rem; color: #444; margin: 0 0 1.25rem; }
         .brief-kpis {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 1rem;
-            margin-bottom: 1.5rem;
+            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+            gap: 12px;
+            margin-top: 12px;
         }
-        .brief-kpi {
-            border-radius: 6px;
-            padding: 0.9rem 1rem;
-            background: var(--light-bg);
-            border-left: 5px solid #90a4ae;
+        .brief-kpi { background: var(--brief-tile); border-radius: 8px; padding: 1rem; }
+        .kpi-value {
+            font-size: 24px;
+            font-weight: 500;
+            margin-top: 4px !important;
+            font-variant-numeric: tabular-nums;
         }
-        .brief-kpi.tone-bad { border-left-color: #c62828; }
-        .brief-kpi.tone-good { border-left-color: #2e7d32; }
-        .brief-kpi .kpi-value { font-size: 1.8rem; font-weight: 700; color: #1e3a5f; }
-        .brief-kpi .kpi-label { font-size: 0.9rem; color: #555; }
-        .brief-do h3 { margin: 0 0 0.6rem; font-size: 1.05rem; color: #1e3a5f; }
-        .brief-do ol { margin: 0; padding-left: 1.4rem; }
-        .brief-do li { margin-bottom: 0.4rem; line-height: 1.45; }
-        .brief-do .brief-fields { font-weight: 600; color: #1e3a5f; }
-        .brief-confidence {
-            margin-top: 1.1rem;
-            font-size: 0.88rem;
-            color: #555;
-            border-top: 1px solid #e5e5e5;
-            padding-top: 0.75rem;
+        .kpi-value.kpi-hero {
+            font-family: Georgia, "Times New Roman", serif;
+            font-size: 44px;
+            line-height: 1;
+            margin-top: 6px !important;
         }
-        .brief-takeaway {
-            font-weight: 600;
-            color: #1e3a5f;
-            margin: 0 0 0.75rem;
-            line-height: 1.5;
+        .kpi-sub { font-size: 12px; color: var(--brief-ink-2); margin-top: 2px !important; }
+        .brief-card-title { font-size: 15px; font-weight: 600; }
+        .brief-card-sub { font-size: 13px; color: var(--brief-ink-2); margin: 2px 0 10px !important; }
+        .brief-note { font-size: 12px; color: var(--brief-ink-3); margin-top: 6px !important; }
+        .brief-legend {
+            display: flex;
+            gap: 16px;
+            font-size: 12px;
+            color: var(--brief-ink-2);
+            margin-bottom: 6px;
         }
-        .brief-step {
-            display: inline-block;
-            background: var(--secondary-color);
-            color: #fff;
-            border-radius: 999px;
-            padding: 0.1rem 0.6rem;
-            margin-right: 0.4rem;
-            font-size: 0.75rem;
-            font-weight: 700;
-            vertical-align: middle;
+        .brief-legend span { display: flex; align-items: center; gap: 4px; }
+        .brief-legend i { display: inline-block; width: 10px; height: 10px; }
+        .brief-actions { margin-top: 6px; }
+        .brief-action {
+            display: flex;
+            gap: 12px;
+            align-items: flex-start;
+            padding: 10px 0;
+            border-top: 0.5px solid var(--brief-border);
         }
-        .action-table td { vertical-align: top; }
-        .action-table td:nth-child(2) { white-space: nowrap; }
-        .confidence-chip {
-            display: inline-block;
-            padding: 0.1rem 0.5rem;
-            border-radius: 999px;
-            font-size: 0.75rem;
-            font-weight: 600;
-            background: #eceff1;
-            color: #455a64;
-        }
-        .confidence-high { background: #e6f4ea; color: #1b5e20; }
-        .confidence-medium { background: #fff4d6; color: #8a5a00; }
+        .brief-action:first-child { border-top: 0; }
+        .brief-action-icon { color: var(--brief-ink-3); padding-top: 1px; }
+        .brief-action-body { flex: 1; }
+        .brief-action-title { font-size: 14px; font-weight: 600; }
+        .brief-action-why { font-size: 13px; color: var(--brief-ink-2); }
+        .brief-sources { font-size: 12px; color: var(--brief-ink-3); margin-top: 10px !important; }
         details.appendix {
             background: white;
             border-radius: 8px;
@@ -803,9 +818,11 @@ def render_html(
         .appendix-body { padding: 1.5rem 1.5rem 0.5rem; }
         .methods-list { margin: 0; padding-left: 1.2rem; line-height: 1.6; font-size: 0.92rem; }
         @media print {
-            details.appendix { display: none; }
-            .brief-hero, .figure-card { box-shadow: none; break-inside: avoid; }
+            .brief { margin-top: 0; }
+            .brief-card, .brief-kpis, .figure-card { break-inside: avoid; box-shadow: none; }
             .figure-card:hover { transform: none; }
+            details.appendix { break-before: page; box-shadow: none; }
+            details.appendix > summary { list-style: none; }
         }
 
         /* ----- SSURGO soil constraints ----- */
@@ -1748,12 +1765,26 @@ def render_html(
             + '<details class="appendix" id="appendix">'
             + '<summary>Field detail, soil data, and methods</summary>'
             + '<div class="appendix-body">'
+            + _build_brief_drainage_mix_html()
             + detail_sections_html
             + _build_methods_html(narrative)
             + "</div></details>"
         )
     else:
         main_body_html = narrative_html + detail_sections_html
+
+    header_html = "" if field_brief else f"""
+    <!-- Header -->
+    <div class="header">
+        <div class="container-lg">
+            <h1>{grower_label}</h1>
+            <div class="subtitle">
+                📍 {region_label}
+                &nbsp;|&nbsp; 🗄️ {len(ctx.fields)} field(s)
+            </div>
+        </div>
+    </div>
+"""
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -2080,17 +2111,7 @@ def render_html(
         </div>
     </nav>
 
-    <!-- Header -->
-    <div class="header">
-        <div class="container-lg">
-            <h1>{grower_label}</h1>
-            <div class="subtitle">
-                📍 {region_label}
-                &nbsp;|&nbsp; 🗄️ {len(ctx.fields)} field(s)
-            </div>
-        </div>
-    </div>
-
+{header_html}
     <!-- Main Content -->
     <div class="container-lg" style="padding-bottom: 2rem;">
 
@@ -2126,7 +2147,9 @@ def render_html(
                 const config = name === 'texture'
                     ? {{responsive: true, displayModeBar: true, scrollZoom: true,
                         displaylogo: false, doubleClick: 'reset'}}
-                    : {{responsive: true, displayModeBar: true}};
+                    : (name === 'brief_season' || name === 'brief_drainage_loss')
+                        ? {{responsive: true, displayModeBar: false}}
+                        : {{responsive: true, displayModeBar: true}};
                 Plotly.newPlot(el, fig.data, fig.layout, config);
             }} else {{
                 el.innerHTML = '<p class="figure-fallback">Figure unavailable for this grower.</p>';
@@ -2141,13 +2164,26 @@ def render_html(
         renderFigure('constraints', 'fig-constraints');
         renderFigure('brief_season', 'fig-brief-season');
         renderFigure('brief_drainage_mix', 'fig-brief-drainage-mix');
-        renderFigure('brief_wet_vigor', 'fig-brief-wet-vigor');
+        renderFigure('brief_drainage_loss', 'fig-brief-drainage-loss');
 
         const appendix = document.getElementById('appendix');
         if (appendix) {{
             appendix.addEventListener('toggle', () => {{
                 if (!appendix.open) return;
                 appendix.querySelectorAll('.js-plotly-plot').forEach(el => Plotly.Plots.resize(el));
+            }});
+            // Print the brief followed by the full appendix.
+            let openedForPrint = false;
+            window.addEventListener('beforeprint', () => {{
+                if (!appendix.open) {{
+                    appendix.open = true;
+                    openedForPrint = true;
+                }}
+                appendix.querySelectorAll('.js-plotly-plot').forEach(el => Plotly.Plots.resize(el));
+            }});
+            window.addEventListener('afterprint', () => {{
+                if (openedForPrint) appendix.open = false;
+                openedForPrint = false;
             }});
         }}
 
@@ -2451,7 +2487,7 @@ def render_html(
 
         window.addEventListener('resize', () => {{
             ['fig-ndvi', 'fig-climate', 'fig-map', 'fig-soil', 'fig-texture', 'fig-constraints',
-             'fig-brief-season', 'fig-brief-drainage-mix', 'fig-brief-wet-vigor'].forEach(id => {{
+             'fig-brief-season', 'fig-brief-drainage-mix', 'fig-brief-drainage-loss'].forEach(id => {{
                 const el = document.getElementById(id);
                 if (el && el.data) Plotly.Plots.resize(id);
             }});
@@ -2581,132 +2617,156 @@ def _esc(value) -> str:
     return escape("" if value is None else str(value))
 
 
+BRIEF_ICONS = {
+    "droplet": '<path d="M12 3.5c3.6 4.4 6 7.9 6 10.8a6 6 0 0 1-12 0c0-2.9 2.4-6.4 6-10.8z"/>',
+    "satellite": (
+        '<path d="M4.5 9.5l5-5 3 3-5 5z"/><path d="M11.5 16.5l5-5 3 3-5 5z"/>'
+        '<path d="M9.5 9.5l5 5"/><path d="M15 4a5 5 0 0 1 5 5"/><path d="M15 7a2 2 0 0 1 2 2"/>'
+    ),
+    "flask": (
+        '<path d="M9 3h6"/><path d="M10 3v6.5L4.8 18.6A1.6 1.6 0 0 0 6.2 21h11.6'
+        'a1.6 1.6 0 0 0 1.4-2.4L14 9.5V3"/><path d="M7.5 15h9"/>'
+    ),
+    "sprout": (
+        '<path d="M12 21v-8"/><path d="M12 13c0-4.4 3-7.5 8-7.5 0 4.4-3 7.5-8 7.5z"/>'
+        '<path d="M12 15c0-3.3-2.6-5.5-7-5.5 0 3.3 2.6 5.5 7 5.5z"/>'
+    ),
+    "alert": (
+        '<path d="M12 4l9 16H3z"/><path d="M12 10v4"/><path d="M12 17.2v.1"/>'
+    ),
+}
+
+
+def _icon(name: str, size: int = 20) -> str:
+    path = BRIEF_ICONS.get(name, "")
+    return (
+        f'<svg class="brief-icon" width="{size}" height="{size}" viewBox="0 0 24 24" '
+        f'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
+        f'stroke-linejoin="round" aria-hidden="true">{path}</svg>'
+    )
+
+
 def _build_field_brief_html(brief: dict) -> str:
-    """Grower brief: headline, KPIs, first actions, evidence, and action table."""
+    """Grower brief: header, headline, KPI tiles, two evidence charts, actions."""
+    warning_html = ""
+    if brief.get("warning"):
+        warning_html = (
+            f'<span class="brief-pill pill-warning">{_icon("alert", 14)} '
+            f'{_esc(brief["warning"])}</span>'
+        )
+    header = f"""
+    <div class="brief-top">
+        <div>
+            <p class="brief-title">{_esc(brief["title"])}</p>
+            <p class="brief-subtitle">{_esc(brief["subtitle"])}</p>
+        </div>
+        {warning_html}
+    </div>
+    <div class="brief-card">
+        <p class="brief-label">What the last five seasons show</p>
+        <p class="brief-headline">{_esc(brief["headline"])}</p>
+    </div>
+    """
+
     kpi_html = "".join(
-        f'<div class="brief-kpi tone-{_esc(k.get("tone", "neutral"))}">'
-        f'<div class="kpi-value">{_esc(k["value"])}</div>'
-        f'<div class="kpi-label">{_esc(k["label"])}</div></div>'
+        f'<div class="brief-kpi">'
+        f'<p class="brief-label">{_esc(k["label"])}</p>'
+        f'<p class="kpi-value{" kpi-hero" if k.get("hero") else ""}">{_esc(k["value"])}</p>'
+        f'<p class="kpi-sub">{_esc(k.get("sub", ""))}</p></div>'
         for k in brief.get("kpis", [])
     )
+    kpis = f'<div class="brief-kpis">{kpi_html}</div>'
 
-    actions = brief.get("actions", [])
-    first_html = "".join(
-        f'<li><span class="brief-fields">{_esc(", ".join(a["fields"]))}</span>: '
-        f'{_esc(a["action"])}.</li>'
-        for a in actions[:3]
+    season_html = ""
+    if brief.get("season"):
+        season_html = f"""
+    <div class="brief-card">
+        <p class="brief-card-title">Crop canopy and rainfall by season</p>
+        <p class="brief-card-sub">{_esc(brief["season"]["caption"])}</p>
+        <div id="fig-brief-season" class="figure-container" style="min-height:380px;"></div>
+        <p class="brief-note">Line: farm-average canopy (NDVI, a satellite greenness index;
+        it tracks canopy, not yield). Shaded band: lowest to highest field. Blue bars: the
+        two wettest seasons.</p>
+    </div>
+    """
+
+    drainage_html = ""
+    if brief.get("drainage"):
+        d = brief["drainage"]
+        drainage_html = f"""
+    <div class="brief-card">
+        <p class="brief-card-title">{_esc(d["title"])}</p>
+        <p class="brief-card-sub">{_esc(d["caption"])}</p>
+        <div class="brief-legend">
+            <span><i style="background:#f47230;border-radius:50%"></i>Check drainage first</span>
+            <span><i style="background:#a3a3a3;border-radius:2px"></i>Other fields</span>
+        </div>
+        <div id="fig-brief-drainage-loss" class="figure-container" style="min-height:320px;"></div>
+    </div>
+    """
+
+    rows = "".join(
+        f"""
+        <div class="brief-action">
+            <span class="brief-action-icon">{_icon(a.get("icon", ""))}</span>
+            <div class="brief-action-body">
+                <p class="brief-action-title">{_esc(a["title"])}</p>
+                <p class="brief-action-why">{_esc(a["why"])}</p>
+            </div>
+            <span class="brief-pill pill-{_esc(a["priority"].lower())}">{_esc(a["priority"])}</span>
+        </div>"""
+        for a in brief.get("actions", [])
+    )
+    actions_html = f"""
+    <div class="brief-card">
+        <p class="brief-card-title">{_esc(brief["actions_title"])}</p>
+        <div class="brief-actions">{rows}</div>
+        <p class="brief-sources">{_esc(brief["sources"])}</p>
+    </div>
+    """
+
+    return (
+        '<section class="brief" aria-label="Field brief">'
+        + header + kpis + season_html + drainage_html + actions_html
+        + "</section>"
     )
 
-    eyebrow = f"{brief.get('next_season', '')} field brief".strip()
-    hero = f"""
-    <section class="brief-hero">
-        <div class="brief-eyebrow">{_esc(eyebrow)}</div>
-        <h2 class="brief-headline">{_esc(brief["headline"])}</h2>
-        <p class="brief-subhead">{_esc(brief["subhead"])}</p>
-        <div class="brief-kpis">{kpi_html}</div>
-        <div class="brief-do">
-            <h3>Do this first</h3>
-            <ol>{first_html}</ol>
-        </div>
-        <div class="brief-confidence"><strong>Confidence:</strong> {_esc(brief["confidence"])}</div>
-    </section>
-    """
 
-    season = brief.get("season")
-    season_html = ""
-    if season:
-        season_html = f"""
+def _build_brief_drainage_mix_html() -> str:
+    """Appendix card: area-weighted drainage composition behind the brief."""
+    return """
     <div class="figure-card">
         <div class="figure-card-header">
-            <h3><span class="brief-step">1</span> The season drove canopy, not the field</h3>
+            <h3>💧 Drainage mix by field</h3>
         </div>
         <div class="figure-card-body">
-            <p class="brief-takeaway">{_esc(season["takeaway"])}</p>
-            <div id="fig-brief-season" class="figure-container" style="min-height:360px;"></div>
+            <div id="fig-brief-drainage-mix" class="figure-container" style="min-height:360px;"></div>
             <small class="text-muted">
-                Line: farm-average seasonal NDVI. Shaded band: lowest to highest field that
-                season. Bars: growing-season rainfall (farm-level). NDVI is a satellite
-                greenness index; it tracks canopy, not yield.
+                Area-weighted from USDA SSURGO map units and components; most poorly drained
+                field at top. The brief's "poorly drained share" is the two blue classes
+                (poorly + very poorly drained).
             </small>
         </div>
     </div>
     """
-
-    drainage = brief.get("drainage")
-    drainage_html = ""
-    if drainage:
-        latest = brief.get("latest_year")
-        drainage_html = f"""
-    <div class="figure-card">
-        <div class="figure-card-header">
-            <h3><span class="brief-step">2</span> The likely driver is drainage</h3>
-        </div>
-        <div class="figure-card-body">
-            <p class="brief-takeaway">{_esc(drainage["takeaway"])}</p>
-            <div class="row">
-                <div class="col-lg-6">
-                    <h4 style="margin:0 0 0.4rem;">Drainage mix by field (wettest at top)</h4>
-                    <div id="fig-brief-drainage-mix" class="figure-container" style="min-height:360px;"></div>
-                </div>
-                <div class="col-lg-6">
-                    <h4 style="margin:0 0 0.4rem;">Wet soils vs. {_esc(latest)} canopy</h4>
-                    <div id="fig-brief-wet-vigor" class="figure-container" style="min-height:360px;"></div>
-                </div>
-            </div>
-            <small class="text-muted">
-                Drainage mix is area-weighted from USDA SSURGO map units and components.
-                "Wet soils" = somewhat poorly + poorly + very poorly drained. Dotted lines mark
-                the 80% wet threshold and the farm-median NDVI. A correlation across ten
-                fields is a lead to check in the field, not proof of cause.
-            </small>
-        </div>
-    </div>
-    """
-
-    rows = []
-    for a in actions:
-        conf = _esc(a.get("confidence", ""))
-        rows.append(
-            "<tr>"
-            f"<td><strong>{a['priority']}</strong></td>"
-            f"<td>{_esc(', '.join(a['fields']))}</td>"
-            f"<td><strong>{_esc(a['action'])}</strong><br><small>{_esc(a['why'])}</small></td>"
-            f"<td>{_esc(a.get('when', ''))}</td>"
-            f'<td><span class="confidence-chip confidence-{conf.lower()}">{conf}</span></td>'
-            f"<td><small>{_esc(a.get('revisit_if', ''))}</small></td>"
-            "</tr>"
-        )
-    actions_html = f"""
-    <div class="figure-card">
-        <div class="figure-card-header">
-            <h3><span class="brief-step">3</span> What to do</h3>
-        </div>
-        <div class="figure-card-body">
-            <div class="soil-table-wrap">
-                <table class="score-table action-table">
-                    <thead><tr>
-                        <th>#</th><th>Fields</th><th>Action and why</th>
-                        <th>When</th><th>Confidence</th><th>Revisit if</th>
-                    </tr></thead>
-                    <tbody>{"".join(rows)}</tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-    """
-
-    return hero + season_html + drainage_html + actions_html
 
 
 def _build_methods_html(narrative: dict) -> str:
     """Methods and limitations for the brief appendix."""
     items = [
-        "Drainage-limited: the field's area-weighted dominant SSURGO drainage class is "
-        "poorly or very poorly drained.",
-        "Fertility constraint: organic matter, available water, CEC, or pH falls in the "
-        "Constraint band of the documented thresholds in the SSURGO Soil Constraints card.",
+        "Poorly drained share: area-weighted share of poorly + very poorly drained SSURGO "
+        "components. 'Fields mostly wet soil' counts fields whose dominant class is poorly "
+        "or very poorly drained.",
+        "Canopy loss: change in each field's seasonal mean NDVI from the year before the "
+        "wettest season to the wettest season. Fields to walk first are drainage-limited "
+        "and in the top quarter of that loss, shown only when the correlation is r ≥ 0.5.",
         "Season share: two-way sum-of-squares split of the field × season NDVI table into "
         "between-season and between-field variation.",
+        "Heat days: days with maximum air temperature above 32 °C in the growing season "
+        "(NASA POWER, farm-level).",
+        "Fertility check: organic matter, available water, CEC, and pH compared with the "
+        "documented thresholds in the SSURGO Soil Constraints card. Values are survey "
+        "estimates, not lab tests.",
         "Actions are generated by fixed rules from these flags; the custom suitability "
         "index and the Field Risk Index are not used in the brief.",
     ]
