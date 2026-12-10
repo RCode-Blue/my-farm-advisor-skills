@@ -343,7 +343,7 @@ def build_field_brief(
                 "why": (
                     f"Every field is adequate: OM {_range(fields_df['om_pct'].tolist(), '{:.1f}')}%, "
                     f"available water {_range(fields_df['awc_cm'].tolist(), '{:.0f}')} cm, "
-                    f"CEC {_range(fields_df['cec'].tolist(), '{:.0f}')}, "
+                    f"CEC {_range(fields_df['cec'].tolist(), '{:.0f}')} cmol(+)/kg, "
                     f"pH {_range(fields_df['ph'].tolist(), '{:.1f}')}."
                 ),
                 "when": f"{next_season} budget",

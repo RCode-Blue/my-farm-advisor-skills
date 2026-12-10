@@ -30,7 +30,7 @@ This dashboard is built for growers managing multiple fields, showing field-to-f
 
 2. **Weather & Performance** (Exploratory #2)
    - Precipitation, GDD, temperature vs field outcomes
-   - Region-aware units (°F for US, °C for future AU)
+   - Metric units throughout (mm, cm, °C, cmol(+)/kg, g/cm³)
 
 3. **Field Map** (Geospatial)
    - Choropleth colored by SSURGO Suitability (custom) or Risk Index

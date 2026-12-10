@@ -177,15 +177,15 @@ The dashboard is organized into **6 main sections**:
 - **Red dots:** Days with T > 32°C (heat stress threshold)
 
 **Unit Notes:**
-- **US fields:** Precipitation in mm, GDD in °F, threshold 32°C = 90°F
-- **Australian fields:** Units adjusted for metric/Southern Hemisphere
+- **All fields:** Precipitation in mm, GDD in °C (base 10 °C), heat-stress threshold 32 °C
+- Southern Hemisphere fields use the same metric units with a shifted season window
 
 **How to interpret:**
 
 | Metric | Good | Marginal | Poor |
 |--------|------|----------|------|
 | Precipitation | 400–600 mm | 350–400 or 600–750 mm | <350 mm or >750 mm |
-| GDD | 2600–3200 | 2400–2600 or 3200–3400 | <2400 or >3400 |
+| GDD (°C) | 1440–1780 | 1330–1440 or 1780–1890 | <1330 or >1890 |
 | Heat days (T>32°C) | <15 days | 15–25 days | >25 days |
 
 **Limitations:**
@@ -345,8 +345,8 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - Clay at the top vertex, sand at the lower-left, silt at the lower-right
 - Pastel class polygons (Clay, Silty Clay, Loam, Silt Loam, Sand, etc.)
 - One thickness-weighted aggregate marker (star) for the chosen depth window and field
-- Depth dropdown: Topsoil (0–6 in), Root zone (0–24 in, default), Control
-  section (0–40 in)
+- Depth dropdown: Topsoil (0–15 cm), Root zone (0–60 cm, default), Control
+  section (0–100 cm)
 - Optional **horizons** checkbox: adds distinct texture points inside the window
   (marker size = total thickness of that texture; merged coincident layers are
   summarised in the hover callout)
@@ -362,7 +362,7 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - The weighted clay/silt/sand values are normalized to 100 and classified with
   the canonical USDA 12-class polygons
 - Windows follow common agronomic practice: topsoil for fertility, root zone
-  for corn/soy water use, and the 0–40 in control section used for USDA
+  for corn/soy water use, and the 0–100 cm control section used for USDA
   texture interpretations
 
 **How to interpret:**
@@ -382,7 +382,7 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 **Next steps:**
 1. Check whether high-risk fields sit in droughty sands or heavy clays
 2. Toggle **horizons** and zoom in to see whether texture changes with depth
-3. Compare the root zone against the 0–40 in control section
+3. Compare the root zone against the 0–100 cm control section
 4. Confirm with a physical texture test (ribbon/jar) before major amendments
 
 ---
@@ -401,6 +401,9 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - **Horizon detail table:** component, map unit, top/bottom/thickness, texture,
   clay/silt/sand, OM, pH, AWC, CEC, and bulk density
 - **Restrictions table:** restrictive feature, component, depth, and hardness
+- **Units (metric, as published by SSURGO):** depths in cm, AWC in cm/cm,
+  available water storage in cm, CEC in cmol(+)/kg, bulk density in g/cm³.
+  The CSV download uses `top_cm`, `bottom_cm`, and `thickness_cm`.
 
 **All-fields view:**
 - Farm-wide soil-type map and aggregate summary

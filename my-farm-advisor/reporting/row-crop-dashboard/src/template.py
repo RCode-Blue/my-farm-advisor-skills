@@ -71,7 +71,7 @@ def _weighted_summary(sub: pd.DataFrame, restriction_count: int = 0):
     if sub is None or sub.empty:
         return None
 
-    weights = pd.to_numeric(sub["thickness_in"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    weights = pd.to_numeric(sub["thickness_cm"], errors="coerce").fillna(0.0).clip(lower=0.0)
     if weights.sum() <= 0:
         weights = pd.Series([1.0] * len(sub), index=sub.index)
 
@@ -99,7 +99,7 @@ def _weighted_summary(sub: pd.DataFrame, restriction_count: int = 0):
     )
 
     component_weights = (
-        sub.groupby("component")["thickness_in"].sum().sort_values(ascending=False)
+        sub.groupby("component")["thickness_cm"].sum().sort_values(ascending=False)
     )
     dominant = _ftext(component_weights.index[0]) if not component_weights.empty else ""
 
@@ -144,7 +144,7 @@ def _summary_from_soil_row(row: dict, restriction_count: int = 0):
         "sand": sand,
         "om": _fnum(row.get("avg_om_pct"), 2),
         "ph": _fnum(row.get("avg_ph"), 2),
-        "awc": _fnum(row.get("total_aws_cm"), 2),
+        "awc": None,
         "cec": _fnum(row.get("avg_cec"), 1),
         "bd": None,
         "components": _as_int(row.get("n_components")),
@@ -204,8 +204,8 @@ def _build_soil_detail(
                         "field_id": _ftext(field_id),
                         "component": _ftext(row.get("component")),
                         "kind": _ftext(row.get("kind")),
-                        "top_in": _fnum(row.get("top_in"), 1),
-                        "bottom_in": _fnum(row.get("bottom_in"), 1),
+                        "top_cm": _fnum(row.get("top_cm"), 1),
+                        "bottom_cm": _fnum(row.get("bottom_cm"), 1),
                         "hardness": _ftext(row.get("hardness")),
                     }
                 )
@@ -222,9 +222,9 @@ def _build_soil_detail(
                         "map_unit": _ftext(row.get("map_unit")),
                         "component_pct": _fnum(row.get("component_pct"), 0),
                         "drainage": _ftext(row.get("drainage")),
-                        "top_in": _fnum(row.get("top_in"), 1),
-                        "bottom_in": _fnum(row.get("bottom_in"), 1),
-                        "thickness_in": _fnum(row.get("thickness_in"), 1),
+                        "top_cm": _fnum(row.get("top_cm"), 1),
+                        "bottom_cm": _fnum(row.get("bottom_cm"), 1),
+                        "thickness_cm": _fnum(row.get("thickness_cm"), 1),
                         "texture": _ftext(row.get("texture_class")),
                         "clay": _fnum(row.get("clay"), 1),
                         "silt": _fnum(row.get("silt"), 1),
@@ -872,9 +872,9 @@ def render_html(
                     to reset.
                 </small>
                 <div class="texture-band-legend">
-                    <span><i style="background:#e8c9a0"></i>0–6 in</span>
-                    <span><i style="background:#c8956a"></i>6–24 in</span>
-                    <span><i style="background:#8b5a2b"></i>24+ in</span>
+                    <span><i style="background:#e8c9a0"></i>0–15 cm</span>
+                    <span><i style="background:#c8956a"></i>15–60 cm</span>
+                    <span><i style="background:#8b5a2b"></i>60+ cm</span>
                     <span>● size = total thickness of that texture</span>
                 </div>
             </div>
@@ -1038,8 +1038,8 @@ def render_html(
             sand: { label: 'Sand', unit: '%', digits: 1 },
             om: { label: 'Organic matter', unit: '%', digits: 2 },
             ph: { label: 'pH', unit: '', digits: 2 },
-            awc: { label: 'AWC', unit: ' in/in', digits: 3 },
-            cec: { label: 'CEC', unit: '', digits: 1 }
+            awc: { label: 'AWC', unit: ' cm/cm', digits: 3 },
+            cec: { label: 'CEC', unit: ' cmol(+)/kg', digits: 1 }
         };
 
         const fieldSelect = document.getElementById('soil-field-select');
@@ -1144,8 +1144,8 @@ def render_html(
                 ['Sand', fmt(summary.sand, 1, '%')],
                 ['Organic matter', fmt(summary.om, 2, '%')],
                 ['pH', fmt(summary.ph, 2)],
-                ['AWC', fmt(summary.awc, 2, ' in/in')],
-                ['CEC', fmt(summary.cec, 1)],
+                ['AWC', fmt(summary.awc, 3, ' cm/cm')],
+                ['CEC', fmt(summary.cec, 1, ' cmol(+)/kg')],
                 ['Restrictions', summary.restrictions == null ? 0 : summary.restrictions]
             ];
             let html = stats.map(function(pair) {
@@ -1364,7 +1364,7 @@ def render_html(
                         '% · Sand ' + props.sand + '%');
                 }
                 if (props.om != null) titleLines.push('OM ' + props.om + '% · pH ' + props.ph);
-                if (props.awc != null) titleLines.push('AWC ' + props.awc + ' · CEC ' + props.cec);
+                if (props.awc != null) titleLines.push('AWC ' + props.awc + ' cm/cm · CEC ' + props.cec + ' cmol(+)/kg');
                 svgParts.push('<path d="' + path + '" fill="' + fill +
                     '" fill-rule="evenodd" stroke="#ffffff" stroke-width="0.6">' +
                     '<title>' + escapeHtml(titleLines.join('\\n')) + '</title></path>');
@@ -1417,7 +1417,7 @@ def render_html(
             const span = (maxValue - minValue) || 1;
             const maxDepth = Math.max.apply(
                 null,
-                rows.map(function(row) { return row.bottom_in || 0; }).concat([12])
+                rows.map(function(row) { return row.bottom_cm || 0; }).concat([30])
             );
 
             const grouped = componentsFor(rows);
@@ -1426,7 +1426,7 @@ def render_html(
             [0, 0.25, 0.5, 0.75, 1].forEach(function(fraction) {
                 axis.push('<div class="soil-depth-tick" style="top:' +
                     (fraction * 100).toFixed(1) + '%">' +
-                    Math.round(fraction * maxDepth) + '"</div>');
+                    Math.round(fraction * maxDepth) + ' cm</div>');
             });
             axis.push('</div>');
 
@@ -1439,7 +1439,7 @@ def render_html(
 
                 const blocks = componentRows.map(function(row) {
                     const thickness = Math.max(
-                        (row.bottom_in || 0) - (row.top_in || 0),
+                        (row.bottom_cm || 0) - (row.top_cm || 0),
                         0
                     );
                     const height = Math.max((thickness / maxDepth) * 100, 1.0);
@@ -1447,8 +1447,8 @@ def render_html(
                     const background = (value === null || value === undefined || isNaN(value))
                         ? '#cfcfcf'
                         : brownRamp((value - minValue) / span);
-                    const label = (thickness >= 6 && height >= 7) ? (row.texture || '') : '';
-                    const tooltip = name + ' · ' + row.top_in + '–' + row.bottom_in + ' in\\n' +
+                    const label = (thickness >= 15 && height >= 7) ? (row.texture || '') : '';
+                    const tooltip = name + ' · ' + row.top_cm + '–' + row.bottom_cm + ' cm\\n' +
                         (row.texture || '') + '\\n' + cfg.label + ': ' +
                         (value === null || value === undefined || isNaN(value)
                             ? '—'
@@ -1492,8 +1492,9 @@ def render_html(
             }
             const showField = id === '__all__';
             const headers = (showField ? ['Field'] : []).concat([
-                'Component', 'Map unit', 'Top (in)', 'Bottom (in)', 'Thickness (in)',
-                'Texture', 'Clay %', 'Silt %', 'Sand %', 'OM %', 'pH', 'AWC', 'CEC', 'BD'
+                'Component', 'Map unit', 'Top (cm)', 'Bottom (cm)', 'Thickness (cm)',
+                'Texture', 'Clay %', 'Silt %', 'Sand %', 'OM %', 'pH', 'AWC (cm/cm)',
+                'CEC (cmol(+)/kg)', 'BD (g/cm³)'
             ]);
             let html = '<thead><tr>' + headers.map(function(header) {
                 return '<th>' + header + '</th>';
@@ -1503,9 +1504,9 @@ def render_html(
                 const cells = (showField ? [row.field_id || ''] : []).concat([
                     row.component || '',
                     row.map_unit || '',
-                    fmt(row.top_in, 0),
-                    fmt(row.bottom_in, 0),
-                    fmt(row.thickness_in, 0),
+                    fmt(row.top_cm, 0),
+                    fmt(row.bottom_cm, 0),
+                    fmt(row.thickness_cm, 0),
                     row.texture || '',
                     fmt(row.clay, 1),
                     fmt(row.silt, 1),
@@ -1541,14 +1542,14 @@ def render_html(
             const showField = id === '__all__';
             let html = '<table class="soil-restriction-table"><thead><tr>' +
                 (showField ? '<th>Field</th>' : '') +
-                '<th>Component</th><th>Restriction</th><th>Depth (in)</th>' +
+                '<th>Component</th><th>Restriction</th><th>Depth (cm)</th>' +
                 '<th>Hardness</th></tr></thead><tbody>';
             rows.forEach(function(row) {
                 html += '<tr>' +
                     (showField ? '<td>' + escapeHtml(row.field_id) + '</td>' : '') +
                     '<td>' + escapeHtml(row.component) + '</td>' +
                     '<td>' + escapeHtml(row.kind) + '</td>' +
-                    '<td>' + fmt(row.top_in, 0) + '–' + fmt(row.bottom_in, 0) + '</td>' +
+                    '<td>' + fmt(row.top_cm, 0) + '–' + fmt(row.bottom_cm, 0) + '</td>' +
                     '<td>' + escapeHtml(row.hardness) + '</td></tr>';
             });
             el.innerHTML = html + '</tbody></table>';
@@ -1565,7 +1566,7 @@ def render_html(
             const id = fieldSelect.value;
             const header = [
                 'field_id', 'component', 'map_unit', 'component_pct', 'drainage',
-                'top_in', 'bottom_in', 'thickness_in', 'texture', 'clay_pct',
+                'top_cm', 'bottom_cm', 'thickness_cm', 'texture', 'clay_pct',
                 'silt_pct', 'sand_pct', 'om_pct', 'ph', 'awc', 'cec', 'bulk_density'
             ];
             const lines = [header.join(',')];
@@ -1574,7 +1575,7 @@ def render_html(
                 (soilDetail.horizons[fid] || []).forEach(function(row) {
                     lines.push([
                         fid, row.component, row.map_unit, row.component_pct, row.drainage,
-                        row.top_in, row.bottom_in, row.thickness_in, row.texture, row.clay,
+                        row.top_cm, row.bottom_cm, row.thickness_cm, row.texture, row.clay,
                         row.silt, row.sand, row.om, row.ph, row.awc, row.cec, row.bd
                     ].map(csvEscape).join(','));
                 });
@@ -2165,9 +2166,9 @@ def render_html(
 
             const DEFAULT_RANGES = {{ x: [-0.1, 1.1], y: [-0.14, 0.94] }};
             const BAND_COLORS = {{
-                '0-6': '#e8c9a0',
-                '6-24': '#c8956a',
-                '24+': '#8b5a2b'
+                '0-15': '#e8c9a0',
+                '15-60': '#c8956a',
+                '60+': '#8b5a2b'
             }};
 
             function escapeCallout(value) {{
@@ -2179,9 +2180,9 @@ def render_html(
             }}
 
             function bandLabel(key) {{
-                if (key === '0-6') return '0–6 in band';
-                if (key === '6-24') return '6–24 in band';
-                return '24+ in band';
+                if (key === '0-15') return '0–15 cm band';
+                if (key === '15-60') return '15–60 cm band';
+                return '60+ cm band';
             }}
 
             function triX(clay, silt) {{
@@ -2234,8 +2235,8 @@ def render_html(
 
             function aggregateHtml(agg, label, spec) {{
                 let cap = '';
-                if (agg.cap_in) {{
-                    cap = ' · capped at ' + agg.cap_in + ' in'
+                if (agg.cap_cm) {{
+                    cap = ' · capped at ' + agg.cap_cm + ' cm'
                         + (agg.cap_kind ? ' (' + agg.cap_kind + ')' : '');
                 }} else if (agg.capped_fields) {{
                     cap = ' · field caps applied';
@@ -2370,7 +2371,7 @@ def render_html(
                         xs.push(triX(point.clay, point.silt));
                         ys.push(triY(point.clay));
                         sizes.push(Math.min(38, 9 + 3.1 * Math.sqrt(point.thickness)));
-                        colors.push(BAND_COLORS[point.band] || BAND_COLORS['24+']);
+                        colors.push(BAND_COLORS[point.band] || BAND_COLORS['60+']);
                     }});
                 }}
                 if (horizonIndex >= 0) {{

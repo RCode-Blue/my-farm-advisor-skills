@@ -31,7 +31,7 @@ The dashboard design responds to a university capstone project specification:
 - **Source:** NASA POWER or NOAA
 - **Coverage:** Growing-season 2021–2025 for demo fields
 - **Spatial:** County-level aggregates to field summaries
-- **Units:** Precipitation (mm), GDD (°F US, °C future AU), temperature
+- **Units:** Precipitation (mm), GDD (°C, base 10 °C), temperature (°C)
 
 ### NDVI and Imagery
 - **Source:** Sentinel-2, Landsat (via existing imagery skills)

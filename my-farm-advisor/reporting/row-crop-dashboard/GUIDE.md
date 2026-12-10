@@ -119,7 +119,7 @@ metric that must be defensible to agronomists or regulators, the dashboard now:
 
 ### Region-Aware, No Hardcoding
 
-Season windows, GDD units (°F vs °C), soil sources, and hemisphere labels all come from `farm.json` and field metadata via `regions.py`.
+Season windows, soil sources, and hemisphere labels (all units metric; GDD in °C) all come from `farm.json` and field metadata via `regions.py`.
 
 Rationale:
 - Supports US now, AU in the future, without rewrites

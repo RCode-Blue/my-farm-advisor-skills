@@ -19,7 +19,7 @@ class RegionConfig:
     state_abbr: str  # e.g. 'IA', 'IL', 'QLD'
     crop: str  # e.g. 'corn', 'soybean'
     hemisphere: str  # 'Northern' or 'Southern'
-    gdd_unit: str  # '°F' or '°C'
+    gdd_unit: str  # always '°C' (metric reporting)
     season_start_month: int  # 1-12
     season_end_month: int  # 1-12
     soil_source: str  # e.g. 'usda-sda', 'slga'
@@ -86,7 +86,7 @@ def _get_us_region(state: str, crop: str) -> RegionConfig:
         state_abbr=state or "IA",
         crop=crop or "Corn",
         hemisphere="Northern",
-        gdd_unit="°F",
+        gdd_unit="°C",
         season_start_month=4,  # April
         season_end_month=10,  # October
         soil_source="usda-sda",

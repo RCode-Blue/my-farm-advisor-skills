@@ -119,8 +119,8 @@ def load_weather(ctx: GrowerContext) -> Optional[dict]:
         Dict indexed by field_id with:
             {
                 "precip_mm": float (mean seasonal sum),
-                "gdd": float (mean seasonal GDD, in °F for US, °C for AU),
-                "gdd_unit": str ("°F" or "°C"),
+                "gdd": float (mean seasonal GDD, base 10 °C, in °C),
+                "gdd_unit": str ("°C"),
                 "heat_days": float (mean count of T2M_MAX > 32°C),
                 "years": [2021, 2022, ...],
                 "by_year": [
@@ -190,13 +190,9 @@ def load_weather(ctx: GrowerContext) -> Optional[dict]:
                 
                 years_in_data = sorted(agg["year"].unique().tolist())
                 
-                # Convert GDD from °C to °F for US, keep °C for AU
-                if region.gdd_unit == "°F":
-                    field_means["gdd"] = field_means["gdd_c"] * 1.8
-                    agg["gdd"] = agg["gdd_c"] * 1.8
-                else:
-                    field_means["gdd"] = field_means["gdd_c"]
-                    agg["gdd"] = agg["gdd_c"]
+                # GDD is reported in °C (base 10 °C) for every region.
+                field_means["gdd"] = field_means["gdd_c"]
+                agg["gdd"] = agg["gdd_c"]
                 
                 # Check if weather is uniform across fields (spread < 0.5% of mean)
                 precip_spread = field_means["precip_mm"].std() / (field_means["precip_mm"].mean() + 1e-6)
@@ -786,8 +782,8 @@ def load_soil_horizons(ctx: GrowerContext) -> Optional[pd.DataFrame]:
     Load SSURGO horizon detail for all fields.
 
     Returns a tidy DataFrame with one row per component horizon:
-        field_id, map_unit, component, component_pct, drainage, top_in,
-        bottom_in, thickness_in, clay, silt, sand, texture_class, om, ph,
+        field_id, map_unit, component, component_pct, drainage, top_cm,
+        bottom_cm, thickness_cm, clay, silt, sand, texture_class, om, ph,
         awc, cec, bulk_density
     """
     df = _read_full_ssurgo(ctx)
@@ -802,8 +798,8 @@ def load_soil_horizons(ctx: GrowerContext) -> Optional[pd.DataFrame]:
 
     numeric_cols = {
         "component_pct": "comppct_r",
-        "top_in": "hzdept_r",
-        "bottom_in": "hzdepb_r",
+        "top_cm": "hzdept_r",
+        "bottom_cm": "hzdepb_r",
         "clay": "claytotal_r",
         "sand": "sandtotal_r",
         "silt": "silttotal_r",
@@ -823,10 +819,10 @@ def load_soil_horizons(ctx: GrowerContext) -> Optional[pd.DataFrame]:
     for target, source in numeric_cols.items():
         out[target] = pd.to_numeric(col(source), errors="coerce")
 
-    out = out.dropna(subset=["top_in", "bottom_in"]).copy()
-    out["top_in"] = out["top_in"].clip(lower=0)
-    out["bottom_in"] = out["bottom_in"].clip(lower=0)
-    out["thickness_in"] = (out["bottom_in"] - out["top_in"]).clip(lower=0)
+    out = out.dropna(subset=["top_cm", "bottom_cm"]).copy()
+    out["top_cm"] = out["top_cm"].clip(lower=0)
+    out["bottom_cm"] = out["bottom_cm"].clip(lower=0)
+    out["thickness_cm"] = (out["bottom_cm"] - out["top_cm"]).clip(lower=0)
 
     # Normalise the three texture fractions to 100 where present.
     for name in ("clay", "sand", "silt"):
@@ -853,7 +849,7 @@ def load_soil_restrictions(ctx: GrowerContext) -> Optional[pd.DataFrame]:
     """
     Load SSURGO restriction records for the farm.
 
-    Returns a DataFrame with field_id, component, kind, top_in, bottom_in,
+    Returns a DataFrame with field_id, component, kind, top_cm, bottom_cm,
     and hardness (or None when no restrictions are recorded).
     """
     farm_path = ctx.data_root / "growers" / ctx.grower_slug / "farms" / ctx.farm_slug
@@ -876,8 +872,8 @@ def load_soil_restrictions(ctx: GrowerContext) -> Optional[pd.DataFrame]:
             "field_id": df[field_col].astype(str) if field_col in df.columns else "",
             "component": df["compname"].astype(str) if "compname" in df.columns else "",
             "kind": df["reskind"].astype(str) if "reskind" in df.columns else "",
-            "top_in": pd.to_numeric(df.get("resdept_r"), errors="coerce"),
-            "bottom_in": pd.to_numeric(df.get("resdepb_r"), errors="coerce"),
+            "top_cm": pd.to_numeric(df.get("resdept_r"), errors="coerce"),
+            "bottom_cm": pd.to_numeric(df.get("resdepb_r"), errors="coerce"),
             "hardness": df["reshard"].astype(str) if "reshard" in df.columns else "",
         })
         frames.append(out)
@@ -1001,7 +997,7 @@ def _component_aggregates(horizons: pd.DataFrame) -> dict:
         ["field_id", "map_unit", "component"], dropna=False
     ):
         field_id, map_unit, component = keys
-        weights = sub["thickness_in"].fillna(0.0)
+        weights = sub["thickness_cm"].fillna(0.0)
 
         def weighted(name):
             values = sub[name]

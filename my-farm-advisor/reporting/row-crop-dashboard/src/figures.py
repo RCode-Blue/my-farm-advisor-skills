@@ -216,7 +216,7 @@ def fig_climate_context(
     precips = [x["precip_mm"] for x in by_year_sorted]
     gdds = [x["gdd"] for x in by_year_sorted]
     heat_days = [x["heat_days"] for x in by_year_sorted]
-    gdd_unit = weather_data[sample_field].get("gdd_unit", "°F")
+    gdd_unit = weather_data[sample_field].get("gdd_unit", "°C")
 
     fig = go.Figure()
 
@@ -469,9 +469,9 @@ TEXTURE_FIELD_PALETTE = [
 ]
 
 TEXTURE_DEPTH_WINDOWS = (
-    {"key": "topsoil", "label": "Topsoil (0–6 in)", "max_in": 6.0},
-    {"key": "root", "label": "Root zone (0–24 in)", "max_in": 24.0},
-    {"key": "control", "label": "Control section (0–40 in)", "max_in": 40.0},
+    {"key": "topsoil", "label": "Topsoil (0–15 cm)", "max_cm": 15.0},
+    {"key": "root", "label": "Root zone (0–60 cm)", "max_cm": 60.0},
+    {"key": "control", "label": "Control section (0–100 cm)", "max_cm": 100.0},
 )
 
 
@@ -490,11 +490,11 @@ def _texture_aggregate(
     if df.empty:
         return None
 
-    top = df["top_in"].clip(lower=0)
+    top = df["top_cm"].clip(lower=0)
     if depth_max is None:
-        bottom = df["bottom_in"]
+        bottom = df["bottom_cm"]
     else:
-        bottom = df["bottom_in"].clip(upper=depth_max)
+        bottom = df["bottom_cm"].clip(upper=depth_max)
     thickness = (bottom - top).clip(lower=0)
     keep = thickness > 0
     if not keep.any():
@@ -541,27 +541,27 @@ def _restriction_depths(soil_restrictions: Optional[pd.DataFrame]) -> dict:
     """
     Shallowest restrictive feature per field.
 
-    Returns ``{field_id: (top_in, kind)}``. Used to cap texture windows at the
-    effective rooting depth instead of a nominal 24/40 in.
+    Returns ``{field_id: (top_cm, kind)}``. Used to cap texture windows at the
+    effective rooting depth instead of a nominal 60/100 cm.
     """
     if soil_restrictions is None or soil_restrictions.empty:
         return {}
-    if not {"field_id", "top_in"}.issubset(soil_restrictions.columns):
+    if not {"field_id", "top_cm"}.issubset(soil_restrictions.columns):
         return {}
 
-    df = soil_restrictions.dropna(subset=["field_id", "top_in"]).copy()
-    df["top_in"] = pd.to_numeric(df["top_in"], errors="coerce")
-    df = df.dropna(subset=["top_in"])
-    df = df[df["top_in"] > 0]
+    df = soil_restrictions.dropna(subset=["field_id", "top_cm"]).copy()
+    df["top_cm"] = pd.to_numeric(df["top_cm"], errors="coerce")
+    df = df.dropna(subset=["top_cm"])
+    df = df[df["top_cm"] > 0]
     if df.empty:
         return {}
 
     caps = {}
     for field_id, sub in df.groupby("field_id"):
-        row = sub.loc[sub["top_in"].idxmin()]
+        row = sub.loc[sub["top_cm"].idxmin()]
         kind = row.get("kind")
         caps[str(field_id)] = (
-            float(row["top_in"]),
+            float(row["top_cm"]),
             str(kind) if pd.notna(kind) else "",
         )
     return caps
@@ -573,9 +573,9 @@ def _effective_depth(
     """Return (effective depth, cap depth, cap kind) for a window."""
     if not cap:
         return window_max, None, None
-    cap_in, kind = cap
-    if window_max is None or cap_in < window_max:
-        return cap_in, cap_in, kind
+    cap_cm, kind = cap
+    if window_max is None or cap_cm < window_max:
+        return cap_cm, cap_cm, kind
     return window_max, None, None
 
 
@@ -583,18 +583,18 @@ def _clip_depth(df: pd.DataFrame, depth_max: Optional[float]) -> pd.DataFrame:
     """Clip a horizon frame to a depth without mutating the source."""
     out = df.copy()
     if depth_max is not None:
-        out["bottom_in"] = pd.to_numeric(
-            out["bottom_in"], errors="coerce"
+        out["bottom_cm"] = pd.to_numeric(
+            out["bottom_cm"], errors="coerce"
         ).clip(upper=depth_max)
     return out
 
 
-def _depth_band(top_in: float) -> str:
-    if top_in < 6:
-        return "0-6"
-    if top_in < 24:
-        return "6-24"
-    return "24+"
+def _depth_band(top_cm: float) -> str:
+    if top_cm < 15:
+        return "0-15"
+    if top_cm < 60:
+        return "15-60"
+    return "60+"
 
 
 def _texture_points(df: pd.DataFrame, classify) -> list:
@@ -612,10 +612,10 @@ def _texture_points(df: pd.DataFrame, classify) -> list:
     if d.empty:
         return []
 
-    d["top_in"] = pd.to_numeric(d["top_in"], errors="coerce").fillna(0.0)
-    d["bottom_in"] = pd.to_numeric(d["bottom_in"], errors="coerce")
-    d["thickness_in"] = (d["bottom_in"] - d["top_in"]).clip(lower=0)
-    d = d[d["thickness_in"] > 0]
+    d["top_cm"] = pd.to_numeric(d["top_cm"], errors="coerce").fillna(0.0)
+    d["bottom_cm"] = pd.to_numeric(d["bottom_cm"], errors="coerce")
+    d["thickness_cm"] = (d["bottom_cm"] - d["top_cm"]).clip(lower=0)
+    d = d[d["thickness_cm"] > 0]
     if d.empty:
         return []
 
@@ -625,15 +625,15 @@ def _texture_points(df: pd.DataFrame, classify) -> list:
 
     points = []
     for _, group in d.groupby("_tkey", sort=False):
-        thickness = float(group["thickness_in"].sum())
+        thickness = float(group["thickness_cm"].sum())
         if thickness <= 0:
             continue
         clay = float(group["clay"].iloc[0])
         silt = float(group["silt"].iloc[0])
         sand = float(group["sand"].iloc[0])
-        midpoint = (group["top_in"] + group["bottom_in"]) / 2.0
+        midpoint = (group["top_cm"] + group["bottom_cm"]) / 2.0
         weighted_mid = float(
-            (midpoint * group["thickness_in"]).sum() / thickness
+            (midpoint * group["thickness_cm"]).sum() / thickness
         )
 
         series = []
@@ -653,8 +653,8 @@ def _texture_points(df: pd.DataFrame, classify) -> list:
                 "texture_class": classify(clay, silt, sand),
                 "series": ", ".join(series) if series else "Unknown",
                 "depth_text": (
-                    f"{float(group['top_in'].min()):.0f}"
-                    f"–{float(group['bottom_in'].max()):.0f} in span"
+                    f"{float(group['top_cm'].min()):.0f}"
+                    f"–{float(group['bottom_cm'].max()):.0f} cm span"
                 ),
                 "layers": int(len(group)),
             }
@@ -669,11 +669,11 @@ def _texture_horizon_source(
 ) -> pd.DataFrame:
     """Use SSURGO horizons when available, else treat texture rows as topsoil."""
     if soil_horizons is not None and not soil_horizons.empty:
-        if {"top_in", "bottom_in"}.issubset(soil_horizons.columns):
+        if {"top_cm", "bottom_cm"}.issubset(soil_horizons.columns):
             return soil_horizons
     proxy = texture_points.copy()
-    proxy["top_in"] = 0.0
-    proxy["bottom_in"] = 1.0
+    proxy["top_cm"] = 0.0
+    proxy["bottom_cm"] = 1.0
     if "component" not in proxy.columns and "compname" in proxy.columns:
         proxy["component"] = proxy["compname"]
     if "component_pct" not in proxy.columns and "comppct_r" in proxy.columns:
@@ -717,15 +717,15 @@ def _texture_detail(
         per_window = {}
 
         for window in TEXTURE_DEPTH_WINDOWS:
-            effective, cap_in, cap_kind = _effective_depth(window["max_in"], cap)
+            effective, cap_cm, cap_kind = _effective_depth(window["max_cm"], cap)
             clipped = _clip_depth(sub, effective)
             aggregate = _texture_aggregate(clipped, None)
             if aggregate is not None:
                 aggregate["texture_class"] = classify(
                     aggregate["clay"], aggregate["silt"], aggregate["sand"]
                 )
-                aggregate["depth_in"] = effective
-                aggregate["cap_in"] = cap_in
+                aggregate["depth_cm"] = effective
+                aggregate["cap_cm"] = cap_cm
                 aggregate["cap_kind"] = cap_kind
                 aggregate["points"] = _texture_points(clipped, classify)
                 pooled[window["key"]].append(clipped)
@@ -748,13 +748,13 @@ def _texture_detail(
             aggregate["texture_class"] = classify(
                 aggregate["clay"], aggregate["silt"], aggregate["sand"]
             )
-            aggregate["depth_in"] = window["max_in"]
-            aggregate["cap_in"] = None
+            aggregate["depth_cm"] = window["max_cm"]
+            aggregate["cap_cm"] = None
             aggregate["cap_kind"] = None
             aggregate["capped_fields"] = sum(
                 1
                 for field_id in field_order
-                if (detail["fields"][field_id].get(window["key"]) or {}).get("cap_in")
+                if (detail["fields"][field_id].get(window["key"]) or {}).get("cap_cm")
             )
             aggregate["points"] = _texture_points(combined, classify)
         detail["all"][window["key"]] = aggregate
@@ -981,7 +981,7 @@ def _constraint_cell_text(key: str, value) -> str:
     if key == "available_water":
         return f"{float(value):.0f} cm"
     if key == "cec":
-        return f"{float(value):.1f}"
+        return f"{float(value):.1f} cmol(+)/kg"
     if key == "ph":
         return f"{float(value):.2f}"
     if key == "bulk_density":
