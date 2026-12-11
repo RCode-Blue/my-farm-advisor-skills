@@ -1207,7 +1207,7 @@ def fig_brief_drainage_loss(brief: Optional[dict]) -> Optional[go.Figure]:
                     line=dict(color="white", width=2),
                 ),
                 hovertemplate=(
-                    "<b>%{text}</b><br>%{x:.0f}% poorly drained<br>"
+                    "<b>%{text}</b><br>%{x:.0f}% poorly or very poorly drained<br>"
                     f"NDVI {year - 1}→{year}: " + "−%{y:.3f}<extra></extra>"
                 ),
             )

@@ -228,7 +228,7 @@ def build_field_brief(
     else:
         headline = "No single soil or weather limit dominates this farm"
     if drainage_linked and walk_ids:
-        headline += f", and your most poorly drained fields lost the most in {drop_year}."
+        headline += f", and your wettest-soil fields lost the most in {drop_year}."
     else:
         headline += "."
 
@@ -266,7 +266,7 @@ def build_field_brief(
         "label": "Fields mostly wet soil",
         "value": f"{len(drainage_limited)} of {n_fields}",
         "sub": (
-            "Poorly drained soil is dominant"
+            "Poorly or very poorly drained soil is dominant"
             if len(drainage_limited)
             else "Wet soil is not the main limit"
         ),
@@ -319,7 +319,7 @@ def build_field_brief(
             "icon": "droplet",
             "title": f"Walk tile lines on {_join(walk_ids)}",
             "why": (
-                f"{_range((walk['poor_share'] * 100).tolist(), '{:.0f}')}% poorly drained soil; "
+                f"{_range((walk['poor_share'] * 100).tolist(), '{:.0f}')}% poorly or very poorly drained soil; "
                 f"biggest {drop_year} canopy losses"
             ),
             "priority": "High",
@@ -329,7 +329,7 @@ def build_field_brief(
         actions.append({
             "icon": "droplet",
             "title": f"Check drainage on {_join(wettest_fields['field_id'].tolist())}",
-            "why": "Largest share of poorly drained soil on the farm",
+            "why": "Largest share of poorly or very poorly drained soil on the farm",
             "priority": "Medium",
         })
 

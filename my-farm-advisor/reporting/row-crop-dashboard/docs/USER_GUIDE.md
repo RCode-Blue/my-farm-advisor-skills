@@ -59,8 +59,8 @@ collapsible **Field detail, soil data, and methods** appendix.
 2. **Headline:** one sentence on what the last five seasons show.
 3. **Trends + KPIs card:** farm-average canopy (NDVI) by season, four KPI tiles
    (canopy change since the first season, rainfall in the wettest season, heat
-   days that season, and fields where poorly drained soil is dominant), and
-   growing-season rainfall bars.
+   days that season, and fields where poorly or very poorly drained soil is
+   dominant), and growing-season rainfall bars.
 4. **What to do before next season:** 2–5 actions, each with a one-line reason and
    a High / Medium / Low priority.
 5. **Appendix:** the drainage evidence (poorly drained share vs canopy loss in
@@ -76,7 +76,7 @@ its own headline:
 | Drainage-limited field | Dominant area-weighted drainage class is poorly or very poorly drained |
 | Wet-year canopy loss | Field NDVI in the season before the wettest season minus NDVI in the wettest season |
 | "Wet years, not hot years" headline | The two wettest seasons are the two lowest-canopy seasons and the wettest season had fewer heat days than any other |
-| "…poorly drained fields lost the most" | Poorly drained share vs wet-year loss r ≥ 0.5 |
+| "…wettest-soil fields lost the most" | Poorly drained share vs wet-year loss r ≥ 0.5 |
 | Walk tile lines (High) | Drainage-limited and in the top quarter of wet-year loss (max 3 fields) |
 | Confirm the canopy drop (High) | Farm NDVI fell >0.05 and season explains ≥75% of NDVI variation |
 | Hold lime / soil-building spend (Medium) | No field has an OM, available water, CEC, or pH constraint |
@@ -401,8 +401,10 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 **What it shows:**
 - **Field dropdown** at the top: "All fields" or any single field
 - **Download CSV** button (selected field or all fields)
-- **Summary tiles:** texture, drainage, dominant soil, soil-type/map-unit counts,
-  clay/silt/sand, organic matter, pH, AWC, CEC, and restriction count
+- **Summary tiles:** texture, drainage class, dominant-class share, poorly +
+  very poorly drained share, dominant soil, soil-type/map-unit counts,
+  clay/silt/sand over 0–30 cm, organic matter and pH over 0–30 cm, total AWC to
+  200 cm, full-profile CEC, and restriction count
 - **Soil-type map:** colored by soil series by default; dropdown switches to texture
   class, drainage class, clay, silt, sand, organic matter, pH, AWC, or CEC
 - **Soil-pit depth profile:** one column per SSURGO component, side by side, with
@@ -410,9 +412,13 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - **Horizon detail table:** component, map unit, top/bottom/thickness, texture,
   clay/silt/sand, OM, pH, AWC, CEC, and bulk density
 - **Restrictions table:** restrictive feature, component, depth, and hardness
-- **Units (metric, as published by SSURGO):** depths in cm, AWC in cm/cm,
-  available water storage in cm, CEC in cmol(+)/kg, bulk density in g/cm³.
-  The CSV download uses `top_cm`, `bottom_cm`, and `thickness_cm`.
+- **Units (metric, as published by SSURGO):** depths in cm, horizon AWC in
+  cm/cm, available water storage in cm, CEC in cmol(+)/kg, bulk density in
+  g/cm³. The CSV download uses `top_cm`, `bottom_cm`, and `thickness_cm`.
+- **Depth basis:** OM, pH, and texture are thickness-weighted over 0–30 cm;
+  AWC is total plant-available water to 200 cm; CEC is a full-profile horizon
+  average to match the constraint table. The card labels each basis so the
+  different CEC depth is explicit.
 
 **All-fields view:**
 - Farm-wide soil-type map and aggregate summary
@@ -450,6 +456,12 @@ Field 7 (medium bar):   Moderate OM + low CEC + well-drained → Cover crop for 
 - Each SSURGO-derived soil indicator is rated **Adequate**, **Watch**, or **Constraint**
 - Indicators: organic matter, available water, CEC, pH, drainage, erosion
 - Raw survey values are shown in every cell; no weights are applied
+- Values use fixed depth bases: organic matter, pH, and texture over 0–30 cm;
+  available water as total storage to 200 cm; CEC as a full-profile horizon
+  average. The Soil Detail summary tiles use the same bases, so the table and
+  detail card agree per field.
+- Drainage is area-weighted. "Poorly drained share" means poorly + very poorly
+  drained only; somewhat poorly drained is excluded.
 
 **Thresholds used:**
 

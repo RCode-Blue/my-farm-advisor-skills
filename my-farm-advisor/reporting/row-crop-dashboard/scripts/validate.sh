@@ -34,7 +34,7 @@ from data_loader import (
     load_soil_restrictions, load_soil_types
 )
 from scores import compute_soil_health, compute_risk_index
-from constraints import compute_soil_constraints, STATUS_LABEL
+from constraints import compute_soil_constraints, STATUS_LABEL, CONSTRAINT
 from figures import (
     fig_ndvi_variability, fig_climate_context, fig_field_map, fig_soil_comparison,
     fig_texture_triangle, fig_constraint_heatmap, _ndvi_year_matrix
@@ -200,7 +200,7 @@ for grower in test_growers:
 from data_loader import load_drainage_profiles, apply_drainage_profiles
 from brief import build_field_brief
 from figures import fig_brief_season, fig_brief_drainage_mix, fig_brief_drainage_loss
-from template import _build_field_brief_html
+from template import _build_field_brief_html, _build_soil_detail
 
 print(f"{'='*60}\nFIELD BRIEF (ia-grower)\n{'='*60}")
 ctx = load_grower_context('ia-grower', data_root)
@@ -286,6 +286,59 @@ for grower in test_growers:
             sys.exit(1)
     print(f"✓ {grower}: {len(gbrief['kpis'])} KPI tiles, 2 card figures, "
           f"2 appendix figures, {len(gbrief['actions'])} actions | {gbrief['headline'][:58]}…")
+
+# ---------------------------------------------------------------------------
+# Soil detail must match the constraint table and use one drainage definition
+# ---------------------------------------------------------------------------
+print(f"{'='*60}\nSOIL VALUE CONSISTENCY (detail vs constraint table)\n{'='*60}")
+POOR = ("Poorly drained", "Very poorly drained")
+for grower in test_growers:
+    sctx = load_grower_context(grower, data_root)
+    shorizons = load_soil_horizons(sctx)
+    stypes = load_soil_types(sctx)
+    sprofiles = load_drainage_profiles(sctx, shorizons, stypes)
+    srestrictions = load_soil_restrictions(sctx)
+    ssoil = apply_drainage_profiles(load_soil(sctx), sprofiles)
+    sconstraints = compute_soil_constraints(sctx.fields, ssoil)
+    by_field = {row.field_id: row for row in sconstraints.itertuples()}
+    detail = _build_soil_detail(
+        sctx, shorizons, srestrictions, stypes, ssoil, sprofiles
+    )
+
+    for field in sctx.fields:
+        fid = field["field_id"]
+        summary = detail["summaries"][fid]
+        row = by_field[fid]
+        expected = {
+            "om": None if row.om_pct is None else round(row.om_pct, 1),
+            "ph": None if row.ph is None else round(row.ph, 2),
+            "cec": None if row.cec is None else round(row.cec, 1),
+            "awc": None if row.awc_cm is None else round(row.awc_cm, 1),
+        }
+        for key, value in expected.items():
+            if summary.get(key) != value:
+                print(f"✗ {grower}/{fid}: detail {key}={summary.get(key)} "
+                      f"!= table {value}")
+                sys.exit(1)
+
+        mix = summary.get("drainage_mix") or []
+        strict = round(
+            sum(m["pct"] for m in mix if m["class"] in POOR) / 100.0, 3
+        )
+        if summary.get("drainage_poor_share") != strict:
+            print(f"✗ {grower}/{fid}: poor share {summary.get('drainage_poor_share')} "
+                  f"!= poorly + very poorly chips {strict}")
+            sys.exit(1)
+
+    if grower == "ne-grower":
+        bad_ph = [row.field_id for row in sconstraints.itertuples()
+                  if row.ph_status == CONSTRAINT]
+        if bad_ph:
+            print(f"✗ ne-grower: unexpected pH constraints {bad_ph}")
+            sys.exit(1)
+
+    print(f"✓ {grower}: {len(detail['order'])} fields aligned "
+          f"(OM/pH 0–30 cm, AWC 0–200 cm, CEC profile mean, strict wet share)")
 
 print("\n✓ All validation checks passed")
 PYTEST

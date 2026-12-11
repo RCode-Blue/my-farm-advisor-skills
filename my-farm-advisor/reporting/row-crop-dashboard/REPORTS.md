@@ -21,9 +21,9 @@ Reports live in:
 Paste one of these into your browser address bar:
 
 ```
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261211_025839.html
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261211_025844.html
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261211_025848.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261211_034106.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261211_034112.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261211_034118.html
 ```
 
 ### **Option 2: Flask Server**
@@ -42,9 +42,9 @@ Then open: `http://localhost:5000/admin`
 
 | Region | Filename | Size |
 |--------|----------|------|
-| Iowa | `row-crop-dashboard_ia-grower_20261211_025839.html` | 5.2 MB |
-| Illinois | `row-crop-dashboard_il-grower_20261211_025844.html` | 5.0 MB |
-| Nebraska | `row-crop-dashboard_ne-grower_20261211_025848.html` | 5.0 MB |
+| Iowa | `row-crop-dashboard_ia-grower_20261211_034106.html` | 5.2 MB |
+| Illinois | `row-crop-dashboard_il-grower_20261211_034112.html` | 5.0 MB |
+| Nebraska | `row-crop-dashboard_ne-grower_20261211_034118.html` | 5.0 MB |
 
 Sizes are larger than the old exports because the full Plotly.js bundle is now
 inlined (this is what makes the reports truly offline).

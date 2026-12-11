@@ -66,30 +66,114 @@ def _as_int(value, default: int = 0) -> int:
     return int(number)
 
 
-def _weighted_summary(sub: pd.DataFrame, restriction_count: int = 0):
-    """Thickness-weighted summary for a set of horizon rows."""
+SURFACE_DEPTH_CM = 30
+PROFILE_DEPTH_CM = 200
+POOR_DRAINAGE_CLASSES = ("Poorly drained", "Very poorly drained")
+
+
+def _numeric(series: pd.Series) -> pd.Series:
+    return pd.to_numeric(series, errors="coerce")
+
+
+def _window_thickness(sub: pd.DataFrame, bottom_cm: int) -> pd.Series:
+    """Thickness of each horizon inside 0..bottom_cm, in cm."""
+    top = _numeric(sub["top_cm"]).fillna(0.0).clip(lower=0.0, upper=bottom_cm)
+    bottom = _numeric(sub["bottom_cm"]).fillna(0.0).clip(lower=0.0, upper=bottom_cm)
+    return (bottom - top).clip(lower=0.0)
+
+
+def _surface_weighted(sub: pd.DataFrame, name: str) -> Optional[float]:
+    """Thickness × component-share weighted mean over the top 30 cm."""
+    thickness = _window_thickness(sub, SURFACE_DEPTH_CM)
+    component_pct = _numeric(sub["component_pct"])
+    weights = thickness * component_pct
+    values = _numeric(sub[name])
+    mask = values.notna() & weights.notna() & (weights > 0)
+    if mask.any():
+        return float((values[mask] * weights[mask]).sum() / weights[mask].sum())
+    fallback = values.dropna()
+    return float(fallback.mean()) if not fallback.empty else None
+
+
+def _surface_om_ph(sub: pd.DataFrame):
+    """OM and pH over 0-30 cm, matching the ingest summary method exactly."""
+    thickness = _window_thickness(sub, SURFACE_DEPTH_CM)
+    component_pct = _numeric(sub["component_pct"])
+    weights = thickness * component_pct
+    om = _numeric(sub["om"])
+    ph = _numeric(sub["ph"])
+    mask = (
+        om.notna() & ph.notna() & weights.notna() & (weights > 0)
+    )
+    if mask.any():
+        total = weights[mask].sum()
+        return (
+            float((om[mask] * weights[mask]).sum() / total),
+            float((ph[mask] * weights[mask]).sum() / total),
+        )
+    return (
+        float(om.dropna().mean()) if om.notna().any() else None,
+        float(ph.dropna().mean()) if ph.notna().any() else None,
+    )
+
+
+def _profile_available_water_cm(sub: pd.DataFrame) -> Optional[float]:
+    """Plant-available water storage to 200 cm, in cm (SSURGO AWC × depth)."""
+    awc = _numeric(sub["awc"])
+    component_pct = _numeric(sub["component_pct"])
+    thickness = _numeric(sub["bottom_cm"]) - _numeric(sub["top_cm"])
+    mask = (
+        awc.notna() & component_pct.notna() & thickness.notna() & (thickness > 0)
+    )
+    if not mask.any():
+        return None
+    depth_weight = thickness[mask] * component_pct[mask]
+    total = depth_weight.sum()
+    if total <= 0:
+        return None
+    return float((awc[mask] * depth_weight).sum() / total * PROFILE_DEPTH_CM)
+
+
+def _profile_mean(sub: pd.DataFrame, name: str) -> Optional[float]:
+    values = _numeric(sub[name]).dropna()
+    return float(values.mean()) if not values.empty else None
+
+
+def _weighted_summary(
+    sub: pd.DataFrame, restriction_count: int = 0, soil_row: Optional[dict] = None
+):
+    """Summary using the same depth bases as the SSURGO constraint table.
+
+    OM, pH, and texture use the 0-30 cm surface layer, weighted by horizon
+    thickness and component share. AWC is total plant-available water to
+    200 cm, in cm. CEC keeps the constraint table's full-profile mean basis.
+    When the ingest summary row is available, its OM/pH/AWC/CEC values are
+    used directly so the detail card and the constraint table cannot drift.
+    """
     if sub is None or sub.empty:
         return None
 
-    weights = pd.to_numeric(sub["thickness_cm"], errors="coerce").fillna(0.0).clip(lower=0.0)
-    if weights.sum() <= 0:
-        weights = pd.Series([1.0] * len(sub), index=sub.index)
-
-    def weighted(name: str, digits: int):
-        values = pd.to_numeric(sub[name], errors="coerce")
-        mask = values.notna() & (weights > 0)
-        if mask.any():
-            return _fnum((values[mask] * weights[mask]).sum() / weights[mask].sum(), digits)
-        if values.notna().any():
-            return _fnum(values.mean(), digits)
-        return None
-
-    clay = weighted("clay", 1)
-    silt = weighted("silt", 1)
-    sand = weighted("sand", 1)
+    om_calc, ph_calc = _surface_om_ph(sub)
+    clay = _fnum(_surface_weighted(sub, "clay"), 1)
+    silt = _fnum(_surface_weighted(sub, "silt"), 1)
+    sand = _fnum(_surface_weighted(sub, "sand"), 1)
     texture = "Unknown"
     if clay is not None and silt is not None and sand is not None:
         texture = classify_texture(clay, silt, sand)
+
+    row = soil_row or {}
+    om = _fnum(row.get("avg_om_pct"), 1)
+    if om is None:
+        om = _fnum(om_calc, 1)
+    ph = _fnum(row.get("avg_ph"), 2)
+    if ph is None:
+        ph = _fnum(ph_calc, 2)
+    awc = _fnum(row.get("total_aws_cm"), 1)
+    if awc is None:
+        awc = _fnum(_profile_available_water_cm(sub), 1)
+    cec = _fnum(row.get("avg_cec"), 1)
+    if cec is None:
+        cec = _fnum(_profile_mean(sub, "cec"), 1)
 
     drainage_values = sub["drainage"].dropna()
     drainage = (
@@ -110,11 +194,11 @@ def _weighted_summary(sub: pd.DataFrame, restriction_count: int = 0):
         "clay": clay,
         "silt": silt,
         "sand": sand,
-        "om": weighted("om", 2),
-        "ph": weighted("ph", 2),
-        "awc": weighted("awc", 3),
-        "cec": weighted("cec", 1),
-        "bd": weighted("bulk_density", 2),
+        "om": om,
+        "ph": ph,
+        "awc": awc,
+        "cec": cec,
+        "bd": _fnum(_surface_weighted(sub, "bulk_density"), 2),
         "components": int(sub["component"].nunique()),
         "map_units": int(sub["map_unit"].nunique()),
         "restrictions": int(restriction_count),
@@ -142,9 +226,9 @@ def _summary_from_soil_row(row: dict, restriction_count: int = 0):
         "clay": clay,
         "silt": silt,
         "sand": sand,
-        "om": _fnum(row.get("avg_om_pct"), 2),
+        "om": _fnum(row.get("avg_om_pct"), 1),
         "ph": _fnum(row.get("avg_ph"), 2),
-        "awc": None,
+        "awc": _fnum(row.get("total_aws_cm"), 1),
         "cec": _fnum(row.get("avg_cec"), 1),
         "bd": None,
         "components": _as_int(row.get("n_components")),
@@ -159,12 +243,9 @@ def _apply_drainage_profile(summary: Optional[dict], profile: Optional[dict]) ->
         return summary
 
     dominant = _ftext(profile.get("dominant"))
-    share = profile.get("dominant_share")
+    summary["drainage_dominant_share"] = _fnum(profile.get("dominant_share"), 1)
     if dominant:
-        try:
-            summary["drainage"] = f"{dominant} · {float(share):.0f}%"
-        except (TypeError, ValueError):
-            summary["drainage"] = dominant
+        summary["drainage"] = dominant
 
     mix = profile.get("mix") or []
     if mix:
@@ -173,8 +254,15 @@ def _apply_drainage_profile(summary: Optional[dict], profile: Optional[dict]) ->
             for item in mix
             if _ftext(item.get("class"))
         ]
+        # Strict wet share: poorly + very poorly only, matching the field brief.
+        # "Somewhat poorly drained" is deliberately excluded.
+        poor_pct = sum(
+            (_fnum(item.get("pct"), 1) or 0.0)
+            for item in mix
+            if _ftext(item.get("class")) in POOR_DRAINAGE_CLASSES
+        )
+        summary["drainage_poor_share"] = _fnum(poor_pct / 100.0, 3)
     summary["drainage_index"] = _fnum(profile.get("index"), 3)
-    summary["drainage_poor_share"] = _fnum(profile.get("poor_share"), 3)
 
     dominant_soil = _ftext(profile.get("dominant_soil"))
     if dominant_soil:
@@ -245,7 +333,9 @@ def _build_soil_detail(
         if soil_horizons is not None and field_id in horizons_by_field:
             sub = soil_horizons[soil_horizons["field_id"] == field_id]
             count = len(restrictions_by_field.get(field_id, []))
-            summary = _weighted_summary(sub, count)
+            summary = _weighted_summary(
+                sub, count, (soil_summary or {}).get(field_id)
+            )
         else:
             fallback = (soil_summary or {}).get(field_id)
             summary = _summary_from_soil_row(
@@ -525,6 +615,13 @@ def render_html(
             border-left: 3px solid var(--secondary-color);
             border-radius: 4px;
             padding: 0.5rem 0.65rem;
+        }
+        .soil-basis-note {
+            grid-column: 1 / -1;
+            font-size: 0.72rem;
+            line-height: 1.45;
+            color: #6c757d;
+            padding: 0.15rem 0.1rem 0;
         }
         .soil-drainage-mix-title {
             font-size: 0.68rem;
@@ -1067,7 +1164,10 @@ def render_html(
                     boundaries. Drainage and dominant soil are area-weighted across the field's
                     map units and components, so a field can contain several drainage classes.
                     "All fields" shows the farm-wide soil-type map; choose a single field for the
-                    depth profile, horizon table, and CSV. Depth values are inches.
+                    depth profile, horizon table, and CSV. Depth values are centimetres (cm).
+                    Summary tiles use the same depth basis as the constraint table: surface
+                    properties over 0–30 cm, AWC as total water to 200 cm, and CEC as a
+                    full-profile horizon average.
                 </small>
             </div>
         </div>
@@ -1243,25 +1343,38 @@ def render_html(
 
         function renderSoilSummary(id) {
             const summary = soilDetail.summaries[id] || {};
+            const dominantShare = summary.drainage_dominant_share == null
+                ? '—'
+                : fmt(summary.drainage_dominant_share, 0, '%') + ' of area';
+            const wetShare = summary.drainage_poor_share == null
+                ? '—'
+                : fmt(summary.drainage_poor_share * 100, 0, '%') + ' of area';
             const stats = [
-                ['Texture', summary.texture || '—'],
-                ['Drainage', summary.drainage || '—'],
+                ['Texture (0–30 cm)', summary.texture || '—'],
+                ['Drainage class', summary.drainage || '—'],
+                ['Dominant class', dominantShare],
+                ['Poorly + very poorly', wetShare],
                 ['Dominant soil', summary.dominant || '—'],
                 ['Soil types', summary.components == null ? '—' : summary.components],
                 ['Map units', summary.map_units == null ? '—' : summary.map_units],
-                ['Clay', fmt(summary.clay, 1, '%')],
-                ['Silt', fmt(summary.silt, 1, '%')],
-                ['Sand', fmt(summary.sand, 1, '%')],
-                ['Organic matter', fmt(summary.om, 2, '%')],
-                ['pH', fmt(summary.ph, 2)],
-                ['AWC', fmt(summary.awc, 3, ' cm/cm')],
-                ['CEC', fmt(summary.cec, 1, ' cmol(+)/kg')],
+                ['Clay (0–30 cm)', fmt(summary.clay, 1, '%')],
+                ['Silt (0–30 cm)', fmt(summary.silt, 1, '%')],
+                ['Sand (0–30 cm)', fmt(summary.sand, 1, '%')],
+                ['Organic matter (0–30 cm)', fmt(summary.om, 1, '%')],
+                ['pH (0–30 cm)', fmt(summary.ph, 2)],
+                ['AWC (0–200 cm)', fmt(summary.awc, 0, ' cm')],
+                ['CEC (full profile)', fmt(summary.cec, 1, ' cmol(+)/kg')],
                 ['Restrictions', summary.restrictions == null ? 0 : summary.restrictions]
             ];
             let html = stats.map(function(pair) {
                 return '<div class="soil-stat"><div class="label">' + pair[0] +
                     '</div><div class="value">' + pair[1] + '</div></div>';
             }).join('');
+
+            html += '<div class="soil-basis-note">Organic matter, pH, and texture are ' +
+                'thickness-weighted over the 0–30 cm surface layer to match the constraint ' +
+                'table. AWC is total plant-available water to 200 cm. CEC is a full-profile ' +
+                'horizon average, so its basis differs from the surface tiles.</div>';
 
             const mix = summary.drainage_mix || [];
             if (mix.length) {
