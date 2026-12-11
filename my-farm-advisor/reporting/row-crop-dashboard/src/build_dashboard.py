@@ -184,7 +184,7 @@ def build_dashboard(
     from narrative import build_narrative
     logger.info("Building narrative...")
     narrative = build_narrative(
-        ctx, suitability_scores, risk_scores, soil_constraints, ndvi_data
+        ctx, suitability_scores, risk_scores, soil_constraints, ndvi_data, weather_data
     )
 
     # Determine output path

@@ -37,6 +37,59 @@ def _check_ndvi_uniformity(ndvi_data: Optional[dict], year: int = 2025, threshol
     return np.std(year_values) < threshold
 
 
+def _check_rainfall_canopy_correlation(ndvi_data: Optional[dict], weather_data: Optional[dict]) -> Optional[float]:
+    """
+    Calculate correlation between rainfall and NDVI across years.
+    
+    Returns correlation coefficient (-1 to +1):
+    - Positive: more rain → higher canopy
+    - Negative: more rain → lower canopy (wet stress/waterlogging)
+    - None: insufficient data
+    """
+    if not ndvi_data or not weather_data:
+        return None
+    
+    # Get year-level NDVI means
+    ndvi_by_year = {}
+    for field_id, ndvi_info in ndvi_data.items():
+        if 'by_crop' in ndvi_info:
+            by_crop = ndvi_info['by_crop']
+            for crop in ['corn', 'soybean']:
+                if crop in by_crop:
+                    data = by_crop[crop]
+                    mean_ndvi = data.get('mean_ndvi')
+                    years = data.get('years', [])
+                    if mean_ndvi and years:
+                        for year in years:
+                            if year not in ndvi_by_year:
+                                ndvi_by_year[year] = []
+                            ndvi_by_year[year].append(mean_ndvi)
+    
+    # Get year-level rainfall from first field
+    rain_by_year = {}
+    for field_id, field_weather in weather_data.items():
+        if 'by_year' in field_weather:
+            for year_data in field_weather['by_year']:
+                year = year_data.get('year')
+                precip = year_data.get('precip_mm')
+                if year and precip is not None:
+                    rain_by_year[year] = precip
+            break  # Use only first field (weather is uniform)
+    
+    # Calculate correlation for shared years
+    shared_years = [y for y in ndvi_by_year if y in rain_by_year]
+    if len(shared_years) < 3:
+        return None
+    
+    ndvi_means = [np.mean(ndvi_by_year[y]) for y in shared_years]
+    rain_means = [rain_by_year[y] for y in shared_years]
+    
+    if np.std(ndvi_means) == 0 or np.std(rain_means) == 0:
+        return None
+    
+    return float(np.corrcoef(rain_means, ndvi_means)[0, 1])
+
+
 def _is_irrigated_region(farm_metadata: dict) -> bool:
     """
     Detect if grower is in an irrigated region based on county or state metadata.
@@ -62,6 +115,7 @@ def build_narrative(
     risk: Optional[pd.DataFrame],
     constraints: Optional[pd.DataFrame] = None,
     ndvi_data: Optional[dict] = None,
+    weather_data: Optional[dict] = None,
 ) -> dict:
     """
     Build interpretation narrative blocks.
@@ -72,6 +126,7 @@ def build_narrative(
         risk: Field Risk Index DataFrame (or None)
         constraints: transparent SSURGO constraint-profile DataFrame (or None)
         ndvi_data: NDVI data by field and crop for checking data quality
+        weather_data: Weather data by field for rainfall-canopy correlation
 
     Returns:
         dict with keys: 'summary', 'top_risk_fields',
@@ -106,6 +161,14 @@ def build_narrative(
             3,
             "2025 NDVI data appears uniform across fields (possible satellite imagery or compositing issue). "
             "Verify with actual field observations and high-resolution imagery before action."
+        )
+    
+    # Check for opposite rainfall-canopy correlation (not wet stress)
+    rain_canopy_corr = _check_rainfall_canopy_correlation(ndvi_data, weather_data)
+    if rain_canopy_corr is not None and rain_canopy_corr > 0.3:
+        caveats.append(
+            "Rainfall and canopy show positive correlation (wetter years → higher canopy). "
+            "This farm may have good drainage or irrigation management; wet-year stress is not limiting."
         )
 
     summary = (
