@@ -37,6 +37,25 @@ def _check_ndvi_uniformity(ndvi_data: Optional[dict], year: int = 2025, threshol
     return np.std(year_values) < threshold
 
 
+def _is_irrigated_region(farm_metadata: dict) -> bool:
+    """
+    Detect if grower is in an irrigated region based on county or state metadata.
+    
+    Returns True if likely irrigated (e.g., Buffalo County, NE or other center-pivot areas).
+    """
+    farm_slug = farm_metadata.get('farm_slug', '').lower()
+    display_name = farm_metadata.get('display_name', '').lower()
+    
+    # Buffalo County, Nebraska is known for center-pivot irrigation
+    irrigated_regions = ['buffalo', 'center-pivot', 'irrigated', 'pivot']
+    
+    for region in irrigated_regions:
+        if region in farm_slug or region in display_name:
+            return True
+    
+    return False
+
+
 def build_narrative(
     ctx,
     soil_health: Optional[pd.DataFrame],
@@ -96,6 +115,13 @@ def build_narrative(
         f"SSURGO soil-constraint profile flags limiting soil properties without "
         f"combining them into a weighted score."
     )
+    
+    # Add irrigation context if applicable
+    if _is_irrigated_region(farm_metadata):
+        summary += (
+            " Center-pivot irrigation provides consistent water supply; "
+            "rainfall variability is less limiting than in rainfed operations."
+        )
 
     top_risk_fields = []
     if risk is not None and not risk.empty and "risk_score" in risk.columns:
