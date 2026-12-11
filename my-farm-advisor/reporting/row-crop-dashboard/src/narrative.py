@@ -6,8 +6,35 @@ Kept free of Flask/web dependencies so the offline build path
 """
 
 from typing import Optional
-
+import numpy as np
 import pandas as pd
+
+
+def _check_ndvi_uniformity(ndvi_data: Optional[dict], year: int = 2025, threshold: float = 0.03) -> bool:
+    """
+    Check if NDVI data for a given year is suspiciously uniform across fields.
+    
+    Returns True if std dev < threshold (suggesting compositing artifact).
+    """
+    if not ndvi_data:
+        return False
+    
+    year_values = []
+    for field_id, ndvi_info in ndvi_data.items():
+        if 'by_crop' in ndvi_info:
+            by_crop = ndvi_info['by_crop']
+            for crop in ['corn', 'soybean']:
+                if crop in by_crop:
+                    data = by_crop[crop]
+                    mean_ndvi = data.get('mean_ndvi')
+                    years = data.get('years', [])
+                    if mean_ndvi and year in years:
+                        year_values.append(mean_ndvi)
+    
+    if len(year_values) < 2:
+        return False
+    
+    return np.std(year_values) < threshold
 
 
 def build_narrative(
@@ -15,6 +42,7 @@ def build_narrative(
     soil_health: Optional[pd.DataFrame],
     risk: Optional[pd.DataFrame],
     constraints: Optional[pd.DataFrame] = None,
+    ndvi_data: Optional[dict] = None,
 ) -> dict:
     """
     Build interpretation narrative blocks.
@@ -24,6 +52,7 @@ def build_narrative(
         soil_health: custom SSURGO suitability DataFrame (or None)
         risk: Field Risk Index DataFrame (or None)
         constraints: transparent SSURGO constraint-profile DataFrame (or None)
+        ndvi_data: NDVI data by field and crop for checking data quality
 
     Returns:
         dict with keys: 'summary', 'top_risk_fields',
@@ -51,6 +80,14 @@ def build_narrative(
         "Weather is farm-level and uniform across fields in this demo (context only).",
         "This dashboard supports planning; use agronomic advice for final decisions.",
     ]
+    
+    # Check for 2025 NDVI uniformity (possible compositing artifact)
+    if _check_ndvi_uniformity(ndvi_data, year=2025, threshold=0.03):
+        caveats.insert(
+            3,
+            "2025 NDVI data appears uniform across fields (possible satellite imagery or compositing issue). "
+            "Verify with actual field observations and high-resolution imagery before action."
+        )
 
     summary = (
         f"This dashboard summarizes {len(fields)} field(s) at {display_name} "

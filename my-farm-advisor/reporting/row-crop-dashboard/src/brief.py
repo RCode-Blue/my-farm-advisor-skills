@@ -177,6 +177,7 @@ def build_field_brief(
     ndvi_matrix: Optional[dict],
     rotation_data: Optional[dict] = None,
     weather_data: Optional[dict] = None,
+    suitability_scores: Optional[pd.DataFrame] = None,
     today: Optional[date] = None,
 ) -> Optional[dict]:
     """
@@ -191,6 +192,11 @@ def build_field_brief(
         return None
 
     fields_df = soil_constraints.copy()
+    
+    # Merge suitability scores if available for action field sorting
+    if suitability_scores is not None and not suitability_scores.empty:
+        suit_cols = suitability_scores[['field_id', 'suitability_score']].copy()
+        fields_df = fields_df.merge(suit_cols, on='field_id', how='left')
     n_fields = len(fields_df)
     next_season = _next_season(today)
     drainage_profiles = drainage_profiles or {}
@@ -410,7 +416,11 @@ def build_field_brief(
             "priority": "High",
         })
     elif len(drainage_limited):
-        wettest_fields = drainage_limited.sort_values("poor_share", ascending=False).head(MAX_DRAINAGE_FIELDS)
+        # Sort by suitability_score (ascending, worst first) if available, else by poor_share
+        if 'suitability_score' in drainage_limited.columns:
+            wettest_fields = drainage_limited.sort_values('suitability_score', ascending=True).head(MAX_DRAINAGE_FIELDS)
+        else:
+            wettest_fields = drainage_limited.sort_values("poor_share", ascending=False).head(MAX_DRAINAGE_FIELDS)
         actions.append({
             "icon": "droplet",
             "title": f"Check drainage on {_join(wettest_fields['field_id'].tolist())}",
@@ -448,9 +458,14 @@ def build_field_brief(
             "priority": "Medium",
         })
     else:
+        # Sort fertility-limited fields by suitability_score (ascending, worst first) if available
+        if 'suitability_score' in fertility_limited.columns:
+            fertility_sorted = fertility_limited.sort_values('suitability_score', ascending=True)
+        else:
+            fertility_sorted = fertility_limited
         actions.append({
             "icon": "flask",
-            "title": f"Soil-test {_join(fertility_limited['field_id'].tolist())} before amending",
+            "title": f"Soil-test {_join(fertility_sorted['field_id'].tolist())} before amending",
             "why": "Survey values fall below threshold for " + _join(
                 f"{label} ({count} field{'s' if count != 1 else ''})"
                 for label, count in fertility_hits.items()

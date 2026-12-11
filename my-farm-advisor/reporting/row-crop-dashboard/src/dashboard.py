@@ -129,7 +129,7 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
     # variable the headline and actions are about.
     field_brief = build_field_brief(
         ctx, soil_constraints, drainage_profiles, ndvi_matrix, rotation_data,
-        weather_data,
+        weather_data, suitability_scores,
     )
     if field_brief is None:
         logger.warning(f"Field brief unavailable for {grower_slug}; using standard layout")
@@ -164,7 +164,7 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
 
     # Build narrative (interpretation blocks)
     narrative = build_narrative(
-        ctx, suitability_scores, risk_scores, soil_constraints
+        ctx, suitability_scores, risk_scores, soil_constraints, ndvi_data
     )
 
     # Cache result

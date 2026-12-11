@@ -141,7 +141,7 @@ def build_dashboard(
         logger.info("Building field brief...")
         field_brief = build_field_brief(
             ctx, soil_constraints, drainage_profiles, ndvi_matrix,
-            rotation_data, weather_data,
+            rotation_data, weather_data, suitability_scores,
         )
         if field_brief is None:
             logger.warning("Field brief unavailable; falling back to standard layout")
@@ -184,7 +184,7 @@ def build_dashboard(
     from narrative import build_narrative
     logger.info("Building narrative...")
     narrative = build_narrative(
-        ctx, suitability_scores, risk_scores, soil_constraints
+        ctx, suitability_scores, risk_scores, soil_constraints, ndvi_data
     )
 
     # Determine output path

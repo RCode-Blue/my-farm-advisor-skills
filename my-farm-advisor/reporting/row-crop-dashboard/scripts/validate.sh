@@ -207,9 +207,12 @@ ctx = load_grower_context('ia-grower', data_root)
 horizons = load_soil_horizons(ctx)
 profiles = load_drainage_profiles(ctx, horizons, load_soil_types(ctx))
 soil = apply_drainage_profiles(load_soil(ctx), profiles)
+rotation = load_rotation(ctx)
+suit_scores = compute_suitability_index(ctx.fields, soil, rotation)
 brief = build_field_brief(
     ctx, compute_soil_constraints(ctx.fields, soil), profiles,
-    _ndvi_year_matrix(ctx, load_ndvi(ctx)), load_rotation(ctx), load_weather(ctx),
+    _ndvi_year_matrix(ctx, load_ndvi(ctx)), rotation, load_weather(ctx),
+    suit_scores,
 )
 if brief is None or not brief.get("headline"):
     print("✗ Field brief missing")
@@ -244,9 +247,12 @@ for grower in test_growers:
     ghorizons = load_soil_horizons(gctx)
     gprofiles = load_drainage_profiles(gctx, ghorizons, load_soil_types(gctx))
     gsoil = apply_drainage_profiles(load_soil(gctx), gprofiles)
+    grotation = load_rotation(gctx)
+    gsuit = compute_suitability_index(gctx.fields, gsoil, grotation)
     gbrief = build_field_brief(
         gctx, compute_soil_constraints(gctx.fields, gsoil), gprofiles,
-        _ndvi_year_matrix(gctx, load_ndvi(gctx)), load_rotation(gctx), load_weather(gctx),
+        _ndvi_year_matrix(gctx, load_ndvi(gctx)), grotation, load_weather(gctx),
+        gsuit,
     )
     if gbrief is None or not gbrief.get("headline"):
         print(f"✗ {grower}: grower brief missing")
