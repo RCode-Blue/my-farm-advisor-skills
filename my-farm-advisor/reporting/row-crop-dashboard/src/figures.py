@@ -401,7 +401,7 @@ def fig_field_map(
     story_fmt = f"%{{z:.{story_digits}f}}"
 
     # Merge scores
-    scores_merged = soil_scores[["field_id", "soil_health_score", "soil_health_rank"]].copy()
+    scores_merged = soil_scores[["field_id", "suitability_score", "suitability_category"]].copy()
     scores_merged = scores_merged.merge(
         risk_scores[["field_id", "risk_score", "risk_rank"]],
         on="field_id"
@@ -434,7 +434,7 @@ def fig_field_map(
             share = poor_share_strict(profile)
             story_value = None if share is None else share * 100.0
         elif story.get("key") == "suitability":
-            story_value = float(field_scores.soil_health_score)
+            story_value = float(field_scores.suitability_score)
         else:
             story_value = None
             column = story.get("column")
@@ -457,8 +457,8 @@ def fig_field_map(
             props = feature.get("properties", {})
             props.update({
                 "field_id": field_id,
-                "soil_health_score": float(field_scores.soil_health_score),
-                "soil_health_rank": int(field_scores.soil_health_rank),
+                "suitability_score": float(field_scores.suitability_score),
+                "suitability_category": field_scores.suitability_category,
                 "risk_score": float(field_scores.risk_score),
                 "risk_rank": int(field_scores.risk_rank),
                 "story_value": story_value,
@@ -484,8 +484,8 @@ def fig_field_map(
     story_status = [f["properties"]["story_status"] for f in features]
     risk_vals = [f["properties"]["risk_score"] for f in features]
     risk_ranks = [f["properties"]["risk_rank"] for f in features]
-    soil_vals = [f["properties"]["soil_health_score"] for f in features]
-    soil_ranks = [f["properties"]["soil_health_rank"] for f in features]
+    suitability_vals = [f["properties"]["suitability_score"] for f in features]
+    suitability_cats = [f["properties"]["suitability_category"] for f in features]
 
     fig = go.Figure()
 
@@ -518,14 +518,14 @@ def fig_field_map(
             geojson=merged_geojson,
             featureidkey="properties.field_id",
             locations=field_ids,
-            z=soil_vals,
-            customdata=[[r] for r in soil_ranks],
+            z=suitability_vals,
+            customdata=[[c] for c in suitability_cats],
             colorscale="Greens",
             zmin=0, zmax=100,
             marker_line_width=1.5,
             marker_line_color="#ffffff",
             colorbar=dict(title="Suitability", tickvals=[0, 25, 50, 75, 100]),
-            hovertemplate="<b>%{location}</b><br>SSURGO suitability: %{z:.1f} (rank %{customdata[0]}) <extra></extra>",
+            hovertemplate="<b>%{location}</b><br>SSURGO suitability: %{z:.1f} (%{customdata[0]}) <extra></extra>",
             name="SSURGO Suitability",
             visible=False,
         )
@@ -620,12 +620,11 @@ def fig_soil_comparison(
     fields: list, soil_scores: pd.DataFrame
 ) -> Optional[go.Figure]:
     """
-    Field SSURGO Suitability (custom): stacked contribution bars.
+    Field SSURGO Suitability: threshold-based category stacked bars.
 
-    Horizontal stacked bars show each field's custom suitability points from
-    organic matter, AWC, CEC, drainage, pH, and erosion. This is a relative
-    screen, not a validated soil-health index. Texture now lives in its own
-    dedicated triangle card (see :func:`fig_texture_triangle`).
+    Horizontal stacked bars show each field's category distribution across
+    soil components: Organic Matter, AWC, CEC, drainage, pH, and erosion.
+    Categories are good (green), acceptable (yellow), poor (red).
 
     Returns:
         Plotly Figure or None if soil data missing
@@ -634,39 +633,52 @@ def fig_soil_comparison(
         logger.warning("No soil scores for fig_soil_comparison")
         return None
 
-    soil_sorted = soil_scores.sort_values("soil_health_score", ascending=True).copy()
+    soil_sorted = soil_scores.sort_values("suitability_score", ascending=True).copy()
 
     components = [
-        ("OM", "pct_om_pct", 0.30),
-        ("AWC", "pct_aws_cm", 0.20),
-        ("CEC", "pct_cec", 0.15),
-        ("Drain", "pct_drainage_score", 0.15),
-        ("pH", "pct_ph_suitability", 0.10),
-        ("Ero", "pct_erosion_score", 0.10),
+        ("OM", "om_category"),
+        ("AWC", "aws_category"),
+        ("CEC", "cec_category"),
+        ("Drain", "drainage_category"),
+        ("pH", "ph_category"),
+        ("Ero", "erosion_category"),
     ]
-    colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"]
-
-    for name, col, weight in components:
-        soil_sorted[f"{name}_pts"] = soil_sorted[col] * weight * 100
+    
+    # Category colors: good (green), acceptable (yellow), poor (red)
+    category_colors = {
+        "good": "#2ca02c",
+        "acceptable": "#ffc000",
+        "poor": "#d62728",
+        "unknown": "#cccccc",
+    }
 
     fig = go.Figure()
-    for idx, (name, col, weight) in enumerate(components):
+    
+    # For each category, add a trace showing the count per field
+    for category, color in [("good", category_colors["good"]), 
+                             ("acceptable", category_colors["acceptable"]),
+                             ("poor", category_colors["poor"])]:
+        counts = []
+        for _, row in soil_sorted.iterrows():
+            count = sum(1 for name, col in components if row[col] == category)
+            counts.append(count)
+        
         fig.add_trace(
             go.Bar(
                 y=soil_sorted["field_id"],
-                x=soil_sorted[f"{name}_pts"],
-                name=name,
-                marker=dict(color=colors[idx]),
+                x=counts,
+                name=category.capitalize(),
+                marker=dict(color=color),
                 orientation="h",
-                hovertemplate="%{y}<br>" + name + ": %{x:.1f} pts<extra></extra>",
+                hovertemplate="%{y}<br>" + category.capitalize() + ": %{x} components<extra></extra>",
             )
         )
 
     fig.update_layout(
-        title="SSURGO Suitability Contributions (custom, weighted)",
+        title="SSURGO Suitability: Component Categories",
         barmode="stack",
         height=460,
-        xaxis_title="Contribution to Score (points)",
+        xaxis_title="Number of Components",
         yaxis_title="Field",
         legend=dict(x=0.5, y=-0.18, orientation="h"),
         margin=dict(t=70, b=90),

@@ -26,7 +26,7 @@ from data_loader import (
     apply_drainage_profiles,
 )
 from regions import get_region
-from scores import compute_soil_health, compute_risk_index
+from scores import compute_suitability_index, compute_risk_index
 from constraints import compute_soil_constraints
 from figures import (
     fig_ndvi_variability,
@@ -123,8 +123,8 @@ def build_dashboard(
     ndvi_matrix = _ndvi_year_matrix(ctx, ndvi_data)
 
     # Compute scores first: map and soil figures need them.
-    logger.info("Computing soil health scores...")
-    soil_health_scores = compute_soil_health(ctx.fields, soil_data)
+    logger.info("Computing suitability index...")
+    suitability_scores = compute_suitability_index(ctx.fields, soil_data, rotation_data)
 
     logger.info("Computing risk index...")
     risk_scores = compute_risk_index(
@@ -153,16 +153,16 @@ def build_dashboard(
         "climate": fig_climate_context(ctx.fields, weather_data, region),
         "climate_heat": fig_climate_heat_days(ctx.fields, weather_data, region),
         "field_map": fig_field_map(
-            ctx.fields, boundaries, soil_health_scores, risk_scores, region,
+            ctx.fields, boundaries, suitability_scores, risk_scores, region,
             constraints=soil_constraints,
             drainage_profiles=drainage_profiles,
             story=(field_brief or {}).get("story"),
         ),
         "soil": fig_soil_comparison(
-            ctx.fields, soil_health_scores
+            ctx.fields, suitability_scores
         ),
         "texture": fig_texture_triangle(
-            soil_health_scores, texture_data, soil_horizons, soil_restrictions
+            suitability_scores, texture_data, soil_horizons, soil_restrictions
         ),
         "constraints": fig_constraint_heatmap(soil_constraints),
     }
@@ -184,7 +184,7 @@ def build_dashboard(
     from narrative import build_narrative
     logger.info("Building narrative...")
     narrative = build_narrative(
-        ctx, soil_health_scores, risk_scores, soil_constraints
+        ctx, suitability_scores, risk_scores, soil_constraints
     )
 
     # Determine output path
@@ -205,7 +205,7 @@ def build_dashboard(
     output_file = export_dashboard_html(
         ctx=ctx,
         figures=figures_dict,
-        soil_health_scores=soil_health_scores,
+        soil_health_scores=suitability_scores,
         risk_scores=risk_scores,
         narrative=narrative,
         soil_horizons=soil_horizons,

@@ -108,18 +108,20 @@ def build_narrative(
     if (
         soil_health is not None
         and not soil_health.empty
-        and "soil_health_score" in soil_health.columns
+        and "suitability_score" in soil_health.columns
     ):
         soil_sorted = soil_health.sort_values(
-            "soil_health_score", ascending=True
+            "suitability_score", ascending=True
         ).head(2)
         for _, row in soil_sorted.iterrows():
+            category = row.get("suitability_category", "unknown")
             soil_opportunities.append({
                 "field_id": row["field_id"],
-                "score": round(float(row["soil_health_score"]), 1),
+                "score": round(float(row["suitability_score"]), 1),
+                "category": category,
                 "recommendation": (
-                    "Lowest custom SSURGO suitability; prioritize soil testing, "
-                    "drainage review, and amendment or rotation planning."
+                    f"Suitability category: {category}. "
+                    "Prioritize soil testing, drainage review, and amendment or rotation planning."
                 ),
             })
 

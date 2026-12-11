@@ -33,7 +33,7 @@ from data_loader import (
     load_field_boundaries, load_soil_texture, load_soil_horizons,
     load_soil_restrictions, load_soil_types
 )
-from scores import compute_soil_health, compute_risk_index
+from scores import compute_suitability_index, compute_risk_index
 from constraints import compute_soil_constraints, STATUS_LABEL, CONSTRAINT
 from figures import (
     fig_ndvi_variability, fig_climate_context, fig_field_map, fig_soil_comparison,
@@ -60,7 +60,7 @@ for grower in test_growers:
     texture = load_soil_texture(ctx)
     
     # Compute scores
-    soil_scores = compute_soil_health(ctx.fields, soil)
+    soil_scores = compute_suitability_index(ctx.fields, soil, rotation)
     risk_scores = compute_risk_index(ctx.fields, weather, ndvi, soil, rotation)
     constraints = compute_soil_constraints(ctx.fields, soil)
     
@@ -87,11 +87,11 @@ for grower in test_growers:
         sys.exit(1)
     
     # Check score ranges
-    soil_min, soil_max = soil_scores['soil_health_score'].min(), soil_scores['soil_health_score'].max()
+    soil_min, soil_max = soil_scores['suitability_score'].min(), soil_scores['suitability_score'].max()
     risk_min, risk_max = risk_scores['risk_score'].min(), risk_scores['risk_score'].max()
     
     if not (0 <= soil_min <= 100 and 0 <= soil_max <= 100):
-        print(f"✗ {grower}: soil scores out of range [{soil_min:.1f}, {soil_max:.1f}]")
+        print(f"✗ {grower}: suitability scores out of range [{soil_min:.1f}, {soil_max:.1f}]")
         sys.exit(1)
     
     if not (0 <= risk_min <= 100 and 0 <= risk_max <= 100):

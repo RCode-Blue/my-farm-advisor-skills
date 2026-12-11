@@ -1,17 +1,222 @@
 """
 Scoring: two relative, within-grower scores with component breakdowns.
 
-No cross-grower comparison. No absolutes.
-Scores are within-grower percentile ranks with zero-variance neutrality.
+Suitability Index: threshold-based (agronomic bands per crop).
+Risk Index: within-grower percentile ranks with zero-variance neutrality.
 """
 
 import logging
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Literal
 
 import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+
+# Agronomic thresholds for corn and soybean (primary crops in this region)
+# Based on NRCS, university extension guidance, and crop physiology.
+SUITABILITY_THRESHOLDS = {
+    "corn": {
+        "om_pct": {"poor": (0, 3.0), "acceptable": (3.0, 5.0), "good": (5.0, 100)},
+        "cec": {"poor": (0, 15), "acceptable": (15, 25), "good": (25, 1000)},
+        "aws_cm": {"poor": (0, 15), "acceptable": (15, 30), "good": (30, 1000)},
+        "ph": {"poor": (0, 5.5), "acceptable": (5.5, 7.5), "good": (7.5, 100)},
+        "erosion": {"good": "none", "acceptable": "slight", "poor": ["moderate", "severe"]},
+        "drainage": {"good": ["well", "excellent"], "acceptable": ["moderately well", "somewhat poorly"], "poor": ["poorly", "very poorly"]},
+    },
+    "soybean": {
+        "om_pct": {"poor": (0, 3.0), "acceptable": (3.0, 5.0), "good": (5.0, 100)},
+        "cec": {"poor": (0, 15), "acceptable": (15, 25), "good": (25, 1000)},
+        "aws_cm": {"poor": (0, 15), "acceptable": (15, 30), "good": (30, 1000)},
+        "ph": {"poor": (0, 5.8), "acceptable": (5.8, 7.5), "good": (7.5, 100)},
+        "erosion": {"good": "none", "acceptable": "slight", "poor": ["moderate", "severe"]},
+        "drainage": {"good": ["well", "excellent"], "acceptable": ["moderately well", "somewhat poorly"], "poor": ["poorly", "very poorly"]},
+    },
+}
+
+
+def _get_dominant_crop(field_id: str, rotation_data: Optional[dict]) -> str:
+    """
+    Determine dominant crop for a field (corn or soybean).
+    
+    Args:
+        field_id: field identifier
+        rotation_data: rotation dict from load_rotation()
+    
+    Returns:
+        "corn", "soybean", or "other"
+    """
+    if not rotation_data or field_id not in rotation_data:
+        return "other"
+    
+    rot = rotation_data[field_id]
+    corn_years = rot.get("corn_years", 0)
+    soybean_years = rot.get("soybean_years", 0)
+    
+    if corn_years > soybean_years:
+        return "corn"
+    elif soybean_years > corn_years:
+        return "soybean"
+    else:
+        return "other"
+
+
+def _classify_component(
+    value: Optional[float],
+    thresholds: dict,
+    component_type: Literal["range", "category"],
+) -> str:
+    """
+    Classify a single component (OM, CEC, etc.) into poor/acceptable/good.
+    
+    Args:
+        value: numeric or string value
+        thresholds: dict with keys "poor", "acceptable", "good"
+                    - for range: tuple (min, max)
+                    - for category: string or list of strings
+        component_type: "range" for numeric, "category" for string
+    
+    Returns:
+        "poor", "acceptable", "good", or "unknown"
+    """
+    if value is None:
+        return "unknown"
+    
+    if component_type == "range":
+        value = float(value)
+        for category in ["good", "acceptable", "poor"]:
+            if category in thresholds:
+                lo, hi = thresholds[category]
+                if lo <= value < hi:
+                    return category
+        return "unknown"
+    
+    elif component_type == "category":
+        # value is string; thresholds[category] is string or list of strings
+        value_lower = str(value).strip().lower()
+        for category in ["good", "acceptable", "poor"]:
+            if category in thresholds:
+                allowed = thresholds[category]
+                if isinstance(allowed, str):
+                    if value_lower == allowed.lower():
+                        return category
+                elif isinstance(allowed, list):
+                    if any(value_lower == a.lower() for a in allowed):
+                        return category
+        return "unknown"
+    
+    return "unknown"
+
+
+def _suitability_category_to_score(category: str) -> float:
+    """Convert category name to numeric score for weighted combination."""
+    return {"good": 1.0, "acceptable": 0.5, "poor": 0.0, "unknown": 0.5}[category]
+
+
+def compute_suitability_index(
+    fields: list,
+    soil_data: Optional[dict],
+    rotation_data: Optional[dict] = None,
+) -> Optional[pd.DataFrame]:
+    """
+    SSURGO Suitability Index: threshold-based (agronomic bands per crop).
+    
+    Classifies each field's soil components (OM, CEC, AWC, pH, erosion, drainage)
+    against crop-specific thresholds. Combines classifications into an overall
+    suitability category and numeric score.
+    
+    Inputs per field: OM, CEC, AWC, pH, erosion risk, drainage class (all from SSURGO).
+    Dominant crop: inferred from rotation history (corn or soybean preferred).
+    
+    Returns:
+        DataFrame with field_id, suitability_category, suitability_score (0-100),
+        and per-component classifications.
+        None if soil data missing or insufficient fields.
+    """
+    if not soil_data or not fields:
+        logger.warning("No soil data or fields provided")
+        return None
+    
+    rows = []
+    
+    for field in fields:
+        field_id = field["field_id"]
+        if field_id not in soil_data:
+            logger.debug(f"No soil data for {field_id}")
+            continue
+        
+        soil = soil_data[field_id]
+        
+        # Determine crop for this field
+        crop = _get_dominant_crop(field_id, rotation_data)
+        if crop == "other" or crop not in SUITABILITY_THRESHOLDS:
+            crop = "corn"  # Default to corn if unknown
+        
+        thresholds = SUITABILITY_THRESHOLDS[crop]
+        
+        # Extract raw components
+        om_pct = soil.get("avg_om_pct")
+        cec = soil.get("avg_cec")
+        aws_cm = soil.get("total_aws_cm")
+        ph = soil.get("avg_ph")
+        erosion_raw = soil.get("erosion_risk", "").strip().lower()
+        drainage_raw = soil.get("drainage_class", "").strip()
+        
+        # Classify each component
+        om_cat = _classify_component(om_pct, thresholds["om_pct"], "range")
+        cec_cat = _classify_component(cec, thresholds["cec"], "range")
+        aws_cat = _classify_component(aws_cm, thresholds["aws_cm"], "range")
+        ph_cat = _classify_component(ph, thresholds["ph"], "range")
+        erosion_cat = _classify_component(erosion_raw, thresholds["erosion"], "category")
+        drainage_cat = _classify_component(drainage_raw, thresholds["drainage"], "category")
+        
+        # Combine classifications into overall category
+        # Heuristic: if any "poor", overall is poor; if any "unknown", overall is acceptable;
+        # else if all "good", overall is good; else acceptable.
+        categories = [om_cat, cec_cat, aws_cat, ph_cat, erosion_cat, drainage_cat]
+        
+        if "poor" in categories:
+            overall_cat = "poor"
+        elif "unknown" in categories and "good" not in categories:
+            overall_cat = "acceptable"
+        elif all(c == "good" for c in categories if c != "unknown"):
+            overall_cat = "good"
+        else:
+            overall_cat = "acceptable"
+        
+        # Compute numeric score: weighted average of component scores
+        component_scores = [_suitability_category_to_score(c) for c in categories]
+        suitability_score = np.mean(component_scores) * 100  # 0-100 scale
+        
+        rows.append({
+            "field_id": field_id,
+            "dominant_crop": crop,
+            "suitability_category": overall_cat,
+            "suitability_score": suitability_score,
+            "om_category": om_cat,
+            "cec_category": cec_cat,
+            "aws_category": aws_cat,
+            "ph_category": ph_cat,
+            "erosion_category": erosion_cat,
+            "drainage_category": drainage_cat,
+            "raw_om_pct": om_pct,
+            "raw_cec": cec,
+            "raw_aws_cm": aws_cm,
+            "raw_ph": ph,
+            "raw_erosion": erosion_raw,
+            "raw_drainage": drainage_raw,
+        })
+    
+    if not rows:
+        logger.warning("No fields with soil data to score")
+        return None
+    
+    df = pd.DataFrame(rows)
+    return df[["field_id", "dominant_crop", "suitability_category", "suitability_score",
+               "om_category", "cec_category", "aws_category", "ph_category", 
+               "erosion_category", "drainage_category",
+               "raw_om_pct", "raw_cec", "raw_aws_cm", "raw_ph", "raw_erosion", "raw_drainage"]]
 
 
 def _percentile_rank(series: pd.Series) -> pd.Series:
