@@ -1873,10 +1873,11 @@ def render_html(
                     </div>
                     <div class="figure-card-body">
                         <div id="fig-climate" class="figure-container"></div>
+                        <div id="fig-climate-heat" class="figure-container" style="margin-top: 1.5rem;"></div>
                         <small class="text-muted">
-                            Farm-level weather: growing-season precipitation, GDD units
-                            (heat for maturity), and extreme-temperature days. Weather is
-                            uniform across fields in this demo and shown for context only;
+                            Farm-level weather: growing-season precipitation and GDD units
+                            (heat for maturity); heat days show extreme-temperature stress.
+                            Weather is uniform across fields in this demo and shown for context only;
                             it is not a field-level risk driver.
                         </small>
                     </div>
@@ -2376,6 +2377,7 @@ def render_html(
 
         renderFigure('ndvi', 'fig-ndvi');
         renderFigure('climate', 'fig-climate');
+        renderFigure('climate_heat', 'fig-climate-heat');
         renderFigure('field_map', 'fig-map');
         renderFigure('soil', 'fig-soil');
         renderFigure('texture', 'fig-texture');
@@ -2706,7 +2708,7 @@ def render_html(
         initTextureControls();
 
         window.addEventListener('resize', () => {{
-            ['fig-ndvi', 'fig-climate', 'fig-map', 'fig-soil', 'fig-texture', 'fig-constraints',
+            ['fig-ndvi', 'fig-climate', 'fig-climate-heat', 'fig-map', 'fig-soil', 'fig-texture', 'fig-constraints',
              'fig-brief-season', 'fig-brief-drainage-mix', 'fig-brief-drainage-loss'].forEach(id => {{
                 const el = document.getElementById(id);
                 if (el && el.data) Plotly.Plots.resize(id);

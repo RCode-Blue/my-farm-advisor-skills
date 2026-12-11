@@ -31,6 +31,7 @@ from constraints import compute_soil_constraints
 from figures import (
     fig_ndvi_variability,
     fig_climate_context,
+    fig_climate_heat_days,
     fig_field_map,
     fig_soil_comparison,
     fig_texture_triangle,
@@ -150,6 +151,7 @@ def build_dashboard(
     figures_dict = {
         "ndvi": fig_ndvi_variability(ctx.fields, ndvi_data, ndvi_matrix, region),
         "climate": fig_climate_context(ctx.fields, weather_data, region),
+        "climate_heat": fig_climate_heat_days(ctx.fields, weather_data, region),
         "field_map": fig_field_map(
             ctx.fields, boundaries, soil_health_scores, risk_scores, region,
             constraints=soil_constraints,
