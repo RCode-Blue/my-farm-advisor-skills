@@ -1969,7 +1969,7 @@ def render_html(
             + '<summary>Field detail, soil data, and methods</summary>'
             + '<div class="appendix-body">'
             + _build_brief_drainage_loss_html(field_brief)
-            + _build_brief_drainage_mix_html()
+            + _build_brief_drainage_mix_html(field_brief)
             + detail_sections_html
             + _build_methods_html(narrative)
             + "</div></details>"
@@ -1980,7 +1980,7 @@ def render_html(
             + '<details class="appendix" id="appendix">'
             + '<summary>Field detail, soil data, and methods</summary>'
             + '<div class="appendix-body">'
-            + _build_brief_drainage_mix_html()
+            + _build_brief_drainage_mix_html(field_brief)
             + detail_sections_html
             + _build_methods_html(narrative)
             + "</div></details>"
@@ -3081,8 +3081,10 @@ def _build_brief_drainage_loss_html(brief: dict) -> str:
     """
 
 
-def _build_brief_drainage_mix_html() -> str:
+def _build_brief_drainage_mix_html(brief: dict = None) -> str:
     """Appendix card: area-weighted drainage composition behind the brief."""
+    if not brief or not brief.get("drainage"):
+        return ""
     return """
     <div class="figure-card">
         <div class="figure-card-header">

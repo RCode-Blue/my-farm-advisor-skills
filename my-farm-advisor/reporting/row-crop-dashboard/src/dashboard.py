@@ -157,8 +157,9 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
     if field_brief is not None:
         figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
         figures_dict["trends_rain"] = fig_trends_rain(field_brief)
-        figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
         figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
+        if field_brief.get("drainage"):
+            figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
 
     # Build narrative (interpretation blocks)
     narrative = build_narrative(

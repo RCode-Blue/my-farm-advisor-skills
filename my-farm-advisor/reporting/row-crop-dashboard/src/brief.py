@@ -392,6 +392,11 @@ def build_field_brief(
             "drop_year": drop_year,
         }
 
+    # Suppress drainage figures when the story is not drainage.
+    # This prevents empty or uninformative charts (e.g., NE is 0% poorly drained).
+    if story.get("key") != "drainage":
+        drainage = None
+
     # ----- Actions -----
     actions = []
     if walk_ids:

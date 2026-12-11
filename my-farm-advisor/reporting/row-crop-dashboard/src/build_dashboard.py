@@ -169,12 +169,14 @@ def build_dashboard(
         if layout == "trends":
             figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
             figures_dict["trends_rain"] = fig_trends_rain(field_brief)
-            figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
+            if field_brief.get("drainage"):
+                figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
             figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
         else:
             figures_dict["brief_season"] = fig_brief_season(field_brief)
             figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
-            figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
+            if field_brief.get("drainage"):
+                figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
 
     # Build narrative
     from narrative import build_narrative
