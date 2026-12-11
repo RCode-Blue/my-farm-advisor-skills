@@ -99,10 +99,10 @@ def _classify_component(
             if category in thresholds:
                 allowed = thresholds[category]
                 if isinstance(allowed, str):
-                    if value_lower == allowed.lower():
+                    if value_lower == allowed.lower() or allowed.lower() in value_lower:
                         return category
                 elif isinstance(allowed, list):
-                    if any(value_lower == a.lower() for a in allowed):
+                    if any(a.lower() == value_lower or a.lower() in value_lower for a in allowed):
                         return category
         return "unknown"
     
