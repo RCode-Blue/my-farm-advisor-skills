@@ -13,6 +13,7 @@ import pandas as pd
 
 from texture import TEXTURE_CLASS_COLORS, classify as classify_texture
 from constraints import STATUS_LABEL, constraint_threshold_rows
+from data_loader import poor_share_strict
 
 try:  # Plotly ships the full JS bundle; inline it for true offline viewing.
     from plotly.offline import get_plotlyjs
@@ -68,7 +69,6 @@ def _as_int(value, default: int = 0) -> int:
 
 SURFACE_DEPTH_CM = 30
 PROFILE_DEPTH_CM = 200
-POOR_DRAINAGE_CLASSES = ("Poorly drained", "Very poorly drained")
 
 
 def _numeric(series: pd.Series) -> pd.Series:
@@ -255,13 +255,7 @@ def _apply_drainage_profile(summary: Optional[dict], profile: Optional[dict]) ->
             if _ftext(item.get("class"))
         ]
         # Strict wet share: poorly + very poorly only, matching the field brief.
-        # "Somewhat poorly drained" is deliberately excluded.
-        poor_pct = sum(
-            (_fnum(item.get("pct"), 1) or 0.0)
-            for item in mix
-            if _ftext(item.get("class")) in POOR_DRAINAGE_CLASSES
-        )
-        summary["drainage_poor_share"] = _fnum(poor_pct / 100.0, 3)
+        summary["drainage_poor_share"] = poor_share_strict(profile)
     summary["drainage_index"] = _fnum(profile.get("index"), 3)
 
     dominant_soil = _ftext(profile.get("dominant_soil"))
@@ -533,11 +527,7 @@ def render_html(
         if soil_health_scores is not None
         else "<p>No soil data available</p>"
     )
-    risk_table_html = (
-        _dataframe_to_html(risk_scores, "Field Risk Index")
-        if risk_scores is not None
-        else "<p>No risk data available</p>"
-    )
+    risk_table_html = _build_risk_table_html(risk_scores)
 
     # Transparent constraint profile content.
     constraint_table_html = _build_constraint_table_html(soil_constraints)
@@ -1841,14 +1831,20 @@ def render_html(
     soil_script = soil_script.replace("__TEXTURE_COLORS_JSON__", json.dumps(TEXTURE_CLASS_COLORS))
 
     risk_caveat = (
-        "Risk combines NDVI stress, soil constraints, and rotation diversity. "
-        "Higher score = more attention needed."
+        "Analyst index; not used for the grower brief above. Higher score = more "
+        "attention needed. Positive NDVI gap = better canopy than crop peers."
     )
-    if field_brief:
+    if not field_brief:
         risk_caveat = (
-            "Under review: the NDVI component currently scores stronger canopy as "
-            "higher risk, so this index is not used for the field brief above."
+            "Analyst index. Higher score = more attention needed. Positive NDVI "
+            "gap = better canopy than crop peers."
         )
+
+    story = (field_brief or {}).get("story") or {}
+    story_label = story.get("label") or "Soil story"
+    story_caption = story.get(
+        "caption", "Darker = higher value; hover for the field reading and rating."
+    )
 
     detail_sections_html = f"""
         <!-- Figure Grid (2x2 responsive) -->
@@ -1897,9 +1893,10 @@ def render_html(
                     <div class="figure-card-body">
                         <div id="fig-map" class="figure-container"></div>
                         <small class="text-muted">
-                            Offline field map (no map tiles). Use the dropdown in the
-                            figure to switch between Risk Index and SSURGO Suitability
-                            (custom).
+                            Default layer: {story_label}. {story_caption}
+                            Use the dropdown to switch to SSURGO Suitability (custom)
+                            or the analyst Field Risk Index. Field IDs are labelled on
+                            the map; no map tiles are loaded.
                         </small>
                     </div>
                 </div>
@@ -2735,6 +2732,38 @@ def _dataframe_to_html(df: pd.DataFrame, title: str) -> str:
     for col in df_display.select_dtypes(include=["float64", "float32"]).columns:
         df_display[col] = df_display[col].round(2)
 
+    return df_display.to_html(
+        classes="score-table",
+        index=False,
+        border=0,
+        justify="left",
+        escape=False,
+    )
+
+
+RISK_TABLE_COLUMNS = {
+    "field_id": "Field",
+    "risk_score": "Risk score",
+    "risk_rank": "Rank",
+    "raw_ndvi_mean_gap": "NDVI mean gap",
+    "raw_ndvi_peak_gap": "NDVI peak gap",
+    "raw_drainage": "Drainage share",
+    "raw_erosion": "Erosion score",
+    "raw_rotation_diversity_gap": "Rotation gap",
+    "ndvi_confidence": "NDVI confidence",
+}
+
+
+def _build_risk_table_html(risk_scores: Optional[pd.DataFrame]) -> str:
+    """Trim the Risk Index table to interpretable columns with clear names."""
+    if risk_scores is None or risk_scores.empty:
+        return "<p>No risk data available</p>"
+    columns = [col for col in RISK_TABLE_COLUMNS if col in risk_scores.columns]
+    if not columns:
+        return _dataframe_to_html(risk_scores, "Field Risk Index")
+    df_display = risk_scores[columns].rename(columns=RISK_TABLE_COLUMNS)
+    for col in df_display.select_dtypes(include=["float64", "float32"]).columns:
+        df_display[col] = df_display[col].round(2)
     return df_display.to_html(
         classes="score-table",
         index=False,

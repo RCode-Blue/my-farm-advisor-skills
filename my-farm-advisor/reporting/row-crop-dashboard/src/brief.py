@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from constraints import CONSTRAINT
+from data_loader import poor_share_strict
 
 FERTILITY_STATUS_COLS = {
     "om_status": "organic matter",
@@ -24,8 +25,65 @@ FERTILITY_STATUS_COLS = {
     "ph_status": "pH",
 }
 
-# Poor share = poorly + very poorly drained area (somewhat poorly excluded).
-POOR_CLASSES = ("Poorly drained", "Very poorly drained")
+# Map story variables shown by default in the grower report.
+FERTILITY_STORY = {
+    "organic matter": {
+        "key": "organic_matter",
+        "column": "om_pct",
+        "status_column": "om_status",
+        "label": "Organic matter (0–30 cm)",
+        "unit": "%",
+        "digits": 1,
+        "zmin": 0.0,
+        "zmax": 6.0,
+        "colorscale": "YlOrBr",
+    },
+    "available water": {
+        "key": "available_water",
+        "column": "awc_cm",
+        "status_column": "awc_status",
+        "label": "Available water (0–200 cm)",
+        "unit": " cm",
+        "digits": 0,
+        "zmin": 0.0,
+        "zmax": 45.0,
+        "colorscale": "Blues",
+    },
+    "CEC": {
+        "key": "cec",
+        "column": "cec",
+        "status_column": "cec_status",
+        "label": "CEC (full profile)",
+        "unit": " cmol(+)/kg",
+        "digits": 1,
+        "zmin": 0.0,
+        "zmax": 30.0,
+        "colorscale": "PuBu",
+    },
+    "pH": {
+        "key": "ph",
+        "column": "ph",
+        "status_column": "ph_status",
+        "label": "pH (0–30 cm)",
+        "unit": "",
+        "digits": 2,
+        "zmin": 5.0,
+        "zmax": 8.0,
+        "colorscale": "RdYlGn_r",
+    },
+}
+
+DRAINAGE_STORY = {
+    "key": "drainage",
+    "column": None,
+    "status_column": "drainage_status",
+    "label": "Poorly + very poorly drained",
+    "unit": "%",
+    "digits": 0,
+    "zmin": 0.0,
+    "zmax": 100.0,
+    "colorscale": "Blues",
+}
 SEASON_SHARE_DOMINANT = 0.75
 NDVI_DROP_FLAG = 0.05
 DRAINAGE_LINK_R = 0.5
@@ -85,10 +143,7 @@ def _weather_by_year(weather_data: Optional[dict]) -> dict:
 
 
 def _poor_share(profile: Optional[dict]) -> Optional[float]:
-    mix = (profile or {}).get("mix") or []
-    if not mix:
-        return None
-    return sum(m["pct"] for m in mix if m["class"] in POOR_CLASSES) / 100.0
+    return poor_share_strict(profile)
 
 
 def _join(items: list) -> str:
@@ -231,6 +286,31 @@ def build_field_brief(
         headline += f", and your wettest-soil fields lost the most in {drop_year}."
     else:
         headline += "."
+
+    # ----- Map story -----
+    # The default map layer should show the variable the headline and actions
+    # are about, not a composite the brief deliberately does not use.
+    if drainage_linked or len(drainage_limited) >= max(1, round(0.6 * n_fields)):
+        story = dict(DRAINAGE_STORY)
+        story["caption"] = (
+            "Darker = a larger share of the field is poorly or very poorly drained."
+        )
+    elif fertility_hits:
+        top_fertility = max(fertility_hits.items(), key=lambda kv: kv[1])[0]
+        story = dict(FERTILITY_STORY.get(top_fertility, DRAINAGE_STORY))
+        story["caption"] = "Darker = higher value; hover for the field reading and rating."
+    else:
+        story = {
+            "key": "suitability",
+            "column": None,
+            "label": "SSURGO Suitability (custom)",
+            "unit": "",
+            "digits": 0,
+            "zmin": 0.0,
+            "zmax": 100.0,
+            "colorscale": "Greens",
+            "caption": "Darker = better relative soil suitability.",
+        }
 
     # ----- KPIs (four) -----
     kpis = []
@@ -443,6 +523,7 @@ def build_field_brief(
         "subtitle": " · ".join(subtitle_parts),
         "warning": warning,
         "headline": headline,
+        "story": story,
         "kpis": kpis[:4],
         "season": season,
         "drainage": drainage,

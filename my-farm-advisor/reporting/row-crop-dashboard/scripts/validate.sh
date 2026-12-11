@@ -322,9 +322,9 @@ for grower in test_growers:
                 sys.exit(1)
 
         mix = summary.get("drainage_mix") or []
-        strict = round(
-            sum(m["pct"] for m in mix if m["class"] in POOR) / 100.0, 3
-        )
+        total_pct = sum(m["pct"] for m in mix)
+        poor_pct = sum(m["pct"] for m in mix if m["class"] in POOR)
+        strict = round(poor_pct / total_pct, 3) if total_pct > 0 else None
         if summary.get("drainage_poor_share") != strict:
             print(f"✗ {grower}/{fid}: poor share {summary.get('drainage_poor_share')} "
                   f"!= poorly + very poorly chips {strict}")

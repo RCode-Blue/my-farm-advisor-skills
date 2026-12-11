@@ -1146,6 +1146,24 @@ DRAINAGE_SCORE = {
     "Very poorly drained": 0.1,
 }
 
+# The brief and Soil Detail treat "poorly drained share" as poorly + very
+# poorly only. "Somewhat poorly drained" is a separate, intermediate class.
+POOR_DRAINAGE_CLASSES = ("Poorly drained", "Very poorly drained")
+
+
+def poor_share_strict(profile: Optional[dict]) -> Optional[float]:
+    """Area share of poorly + very poorly drained classes, as a 0-1 fraction."""
+    mix = (profile or {}).get("mix") or []
+    total = sum(float(item.get("pct") or 0.0) for item in mix)
+    if total <= 0:
+        return None
+    poor = sum(
+        float(item.get("pct") or 0.0)
+        for item in mix
+        if item.get("class") in POOR_DRAINAGE_CLASSES
+    )
+    return round(min(1.0, poor / total), 3)
+
 
 def _drainage_label(value) -> str:
     """Return a clean drainage-class label for a possibly-missing value."""
@@ -1216,7 +1234,7 @@ def load_drainage_profiles(
         dominant: str
         dominant_share: float
         index: float (0-1, higher is better drained)
-        poor_share: float (0-1)
+        poor_share: float (0-1, poorly + very poorly only)
         dominant_soil: str
         area: float
     """
@@ -1294,7 +1312,7 @@ def load_drainage_profiles(
             for name, pct in mix_pct.items()
         )
         poor_share = sum(
-            pct for name, pct in mix_pct.items() if "poorly" in name.lower()
+            pct for name, pct in mix_pct.items() if name in POOR_DRAINAGE_CLASSES
         ) / 100.0
 
         profiles[fid] = {
@@ -1337,7 +1355,7 @@ def load_drainage_profiles(
             for name, pct in mix_pct.items()
         )
         poor_share = sum(
-            pct for name, pct in mix_pct.items() if "poorly" in name.lower()
+            pct for name, pct in mix_pct.items() if name in POOR_DRAINAGE_CLASSES
         ) / 100.0
 
         profiles["__all__"] = {

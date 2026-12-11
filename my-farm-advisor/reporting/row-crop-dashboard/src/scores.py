@@ -247,11 +247,14 @@ def compute_risk_index(
             if "soybean" in by_crop:
                 n_years_soy = by_crop["soybean"].get("n_years", 0)
             
-            # Confidence: low if < 3 seasons for any crop
-            if (n_years_corn and n_years_corn < 3) or (n_years_soy and n_years_soy < 3):
-                ndvi_confidence = "low"
-            else:
-                ndvi_confidence = "adequate"
+            # Confidence is based on the dominant crop's season count. Requiring
+            # both corn and soybean to have 3+ seasons is impossible in a normal
+            # 5-season rotation and wrongly flagged every rotated field.
+            season_counts = [
+                count for count in (n_years_corn, n_years_soy) if count
+            ]
+            if season_counts:
+                ndvi_confidence = "low" if max(season_counts) < 3 else "adequate"
         
         # Extract drainage and erosion
         drainage_raw = soil_info.get("drainage_class", "").strip() if soil_info else None
@@ -310,14 +313,17 @@ def compute_risk_index(
     
     df = pd.DataFrame(rows)
     
-    # Normalize NDVI gaps within-grower by crop
-    # For each field, compute gap = field_mean - crop_peer_median
-    # Then normalize gap to [0, 1] where positive gap = lower risk
-    
+    # Normalize NDVI gaps within-grower by crop.
+    # gap = field_mean - crop_peer_median (positive = better canopy).
+    # Risk is higher when the gap is negative, so the percent score is
+    # 0.5 - gap/scale, clipped to [0, 1].
+
     ndvi_corn_means = []
     ndvi_soy_means = []
-    
-    # Collect crop-wise NDVI means across fields
+    ndvi_corn_peaks = []
+    ndvi_soy_peaks = []
+
+    # Collect crop-wise NDVI means and peaks across fields.
     for _, row in df.iterrows():
         field_id = row["field_id"]
         ndvi_info = ndvi_data.get(field_id) if ndvi_data else None
@@ -327,50 +333,63 @@ def compute_risk_index(
                 ndvi_corn_means.append(by_crop["corn"]["mean_ndvi"])
             if "soybean" in by_crop and by_crop["soybean"].get("mean_ndvi"):
                 ndvi_soy_means.append(by_crop["soybean"]["mean_ndvi"])
-    
+            if "corn" in by_crop and by_crop["corn"].get("peak_95"):
+                ndvi_corn_peaks.append(by_crop["corn"]["peak_95"])
+            if "soybean" in by_crop and by_crop["soybean"].get("peak_95"):
+                ndvi_soy_peaks.append(by_crop["soybean"]["peak_95"])
+
     corn_peer_median = np.median(ndvi_corn_means) if ndvi_corn_means else 0.5
     soy_peer_median = np.median(ndvi_soy_means) if ndvi_soy_means else 0.5
-    
-    # Compute gap for each field
+    corn_peer_peak = np.median(ndvi_corn_peaks) if ndvi_corn_peaks else 0.85
+    soy_peer_peak = np.median(ndvi_soy_peaks) if ndvi_soy_peaks else 0.85
+
+    # Compute gap for each field.
     ndvi_mean_gaps = []
     ndvi_peak_gaps = []
-    
+    raw_mean_gaps = []
+    raw_peak_gaps = []
+
     for _, row in df.iterrows():
         field_id = row["field_id"]
         ndvi_info = ndvi_data.get(field_id) if ndvi_data else None
-        
-        gap_mean = 0.5  # default neutral
-        gap_peak = 0.5
-        
+
+        raw_mean_gap = 0.0
+        raw_peak_gap = 0.0
+
         if ndvi_info and "by_crop" in ndvi_info:
             by_crop = ndvi_info["by_crop"]
-            
-            # Get the field's dominant crop and compare to peer
+
+            # Use the field's dominant crop and compare it to crop peers.
             if "corn" in by_crop and by_crop["corn"].get("mean_ndvi"):
-                corn_mean = by_crop["corn"]["mean_ndvi"]
-                gap = corn_mean - corn_peer_median
-                # Normalize gap: -0.1 to +0.1 → 0 to 1
-                gap_mean = max(0, min(1, 0.5 + gap / 0.1))
-                
+                raw_mean_gap = (
+                    by_crop["corn"]["mean_ndvi"] - corn_peer_median
+                )
                 if by_crop["corn"].get("peak_95"):
-                    peak = by_crop["corn"]["peak_95"]
-                    peer_peak = np.mean([by_crop.get(c, {}).get("peak_95", 0.85) for c in ["corn", "soybean"] if c in by_crop and "peak_95" in by_crop[c]])
-                    gap_peak = max(0, min(1, 0.5 + (peak - peer_peak) / 0.05))
+                    raw_peak_gap = (
+                        by_crop["corn"]["peak_95"] - corn_peer_peak
+                    )
             elif "soybean" in by_crop and by_crop["soybean"].get("mean_ndvi"):
-                soy_mean = by_crop["soybean"]["mean_ndvi"]
-                gap = soy_mean - soy_peer_median
-                gap_mean = max(0, min(1, 0.5 + gap / 0.1))
-                
+                raw_mean_gap = (
+                    by_crop["soybean"]["mean_ndvi"] - soy_peer_median
+                )
                 if by_crop["soybean"].get("peak_95"):
-                    peak = by_crop["soybean"]["peak_95"]
-                    peer_peak = np.mean([by_crop.get(c, {}).get("peak_95", 0.85) for c in ["corn", "soybean"] if c in by_crop and "peak_95" in by_crop[c]])
-                    gap_peak = max(0, min(1, 0.5 + (peak - peer_peak) / 0.05))
-        
-        ndvi_mean_gaps.append(gap_mean)
-        ndvi_peak_gaps.append(gap_peak)
-    
+                    raw_peak_gap = (
+                        by_crop["soybean"]["peak_95"] - soy_peer_peak
+                    )
+
+        # Positive gap (better canopy) lowers risk.
+        mean_gap = max(0.0, min(1.0, 0.5 - raw_mean_gap / 0.1))
+        peak_gap = max(0.0, min(1.0, 0.5 - raw_peak_gap / 0.05))
+
+        ndvi_mean_gaps.append(mean_gap)
+        ndvi_peak_gaps.append(peak_gap)
+        raw_mean_gaps.append(raw_mean_gap)
+        raw_peak_gaps.append(raw_peak_gap)
+
     df["pct_ndvi_mean"] = ndvi_mean_gaps
     df["pct_ndvi_peak"] = ndvi_peak_gaps
+    df["raw_ndvi_mean_gap"] = raw_mean_gaps
+    df["raw_ndvi_peak_gap"] = raw_peak_gaps
     
     # Normalize other components to percentile rank
     components = [

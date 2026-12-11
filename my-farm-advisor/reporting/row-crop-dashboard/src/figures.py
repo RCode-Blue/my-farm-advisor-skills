@@ -13,6 +13,9 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from constraints import STATUS_LABEL
+from data_loader import poor_share_strict
+
 logger = logging.getLogger(__name__)
 
 
@@ -271,19 +274,88 @@ def fig_climate_context(
     return fig
 
 
+def _ring_centroid(ring):
+    """Return (lon, lat, abs_area) for a closed ring using the shoelace formula."""
+    if not ring or len(ring) < 3:
+        return None
+    area = 0.0
+    cx = 0.0
+    cy = 0.0
+    for i in range(len(ring) - 1):
+        x0, y0 = ring[i][0], ring[i][1]
+        x1, y1 = ring[i + 1][0], ring[i + 1][1]
+        cross = x0 * y1 - x1 * y0
+        area += cross
+        cx += (x0 + x1) * cross
+        cy += (y0 + y1) * cross
+    if abs(area) < 1e-12:
+        xs = [point[0] for point in ring]
+        ys = [point[1] for point in ring]
+        return sum(xs) / len(xs), sum(ys) / len(ys), 0.0
+    area *= 0.5
+    return cx / (6.0 * area), cy / (6.0 * area), abs(area)
+
+
+def _geometry_centroid(geometry):
+    """Approximate a polygon/multipolygon centroid in lon/lat for labels."""
+    if not geometry:
+        return None
+    gtype = geometry.get("type")
+    coords = geometry.get("coordinates")
+    if gtype == "Polygon":
+        rings = [coords[0]] if coords else []
+    elif gtype == "MultiPolygon":
+        rings = [poly[0] for poly in coords if poly and poly[0]]
+    else:
+        return None
+
+    best = None
+    for ring in rings:
+        item = _ring_centroid(ring)
+        if item is None:
+            continue
+        if best is None or item[2] > best[2]:
+            best = item
+    return (best[0], best[1]) if best else None
+
+
 def fig_field_map(
-    fields: list, boundaries: dict, soil_scores: pd.DataFrame, risk_scores: pd.DataFrame, region_config
+    fields: list,
+    boundaries: dict,
+    soil_scores: pd.DataFrame,
+    risk_scores: pd.DataFrame,
+    region_config,
+    constraints: Optional[pd.DataFrame] = None,
+    drainage_profiles: Optional[dict] = None,
+    story: Optional[dict] = None,
 ) -> Optional[go.Figure]:
     """
-    Geospatial choropleth of fields colored by Risk Index or SSURGO Suitability (custom).
+    Geospatial choropleth of fields, defaulting to the story variable.
 
-    Returns:
-        Plotly Figure (GeoJSON inline, no tile token) with Risk⇄Soil dropdown.
-        None if geojson/scores missing.
+    The default layer is the variable the grower headline is about (drainage
+    share or the top fertility limit), with SSURGO Suitability and the analyst
+    Field Risk Index available as toggles. Field IDs are drawn at polygon
+    centroids so the map is readable without hovering.
     """
     if not boundaries or soil_scores is None or risk_scores is None:
         logger.warning("Missing boundaries or scores for fig_field_map")
         return None
+
+    story = story or {
+        "key": "suitability",
+        "column": None,
+        "status_column": None,
+        "label": "SSURGO Suitability (custom)",
+        "unit": "",
+        "digits": 0,
+        "zmin": 0.0,
+        "zmax": 100.0,
+        "colorscale": "Greens",
+    }
+    story_label = story.get("label", "Soil story")
+    story_digits = int(story.get("digits", 0))
+    story_unit = story.get("unit", "")
+    story_fmt = f"%{{z:.{story_digits}f}}"
 
     # Merge scores
     scores_merged = soil_scores[["field_id", "soil_health_score", "soil_health_rank"]].copy()
@@ -291,35 +363,72 @@ def fig_field_map(
         risk_scores[["field_id", "risk_score", "risk_rank"]],
         on="field_id"
     )
+    scores_by_field = {
+        row.field_id: row for row in scores_merged.itertuples()
+    }
+    constraints_by_field = {}
+    if constraints is not None and not constraints.empty:
+        constraints_by_field = {
+            row.field_id: row for row in constraints.itertuples()
+        }
 
-    # Build GeoJSON FeatureCollection
+    # Build GeoJSON FeatureCollection with story values and labels.
     features = []
+    label_lon = []
+    label_lat = []
+    label_text = []
     for field_id, geojson in boundaries.items():
         if geojson is None or "features" not in geojson:
             continue
-
-        # Get scores for this field
-        field_scores = scores_merged[scores_merged["field_id"] == field_id]
-        if field_scores.empty:
+        field_scores = scores_by_field.get(field_id)
+        if field_scores is None:
             continue
 
-        soil_score = field_scores["soil_health_score"].values[0]
-        soil_rank = field_scores["soil_health_rank"].values[0]
-        risk_score = field_scores["risk_score"].values[0]
-        risk_rank = field_scores["risk_rank"].values[0]
+        constraint_row = constraints_by_field.get(field_id)
+        profile = (drainage_profiles or {}).get(field_id)
 
-        # Merge all features from the boundary GeoJSON
+        if story.get("key") == "drainage":
+            share = poor_share_strict(profile)
+            story_value = None if share is None else share * 100.0
+        elif story.get("key") == "suitability":
+            story_value = float(field_scores.soil_health_score)
+        else:
+            story_value = None
+            column = story.get("column")
+            if constraint_row is not None and column:
+                story_value = getattr(constraint_row, column, None)
+                try:
+                    story_value = (
+                        None if story_value is None else float(story_value)
+                    )
+                except (TypeError, ValueError):
+                    story_value = None
+
+        status = ""
+        status_column = story.get("status_column")
+        if constraint_row is not None and status_column:
+            status = getattr(constraint_row, status_column, "") or ""
+            status = STATUS_LABEL.get(status, status) if status else ""
+
         for feature in geojson.get("features", []):
             props = feature.get("properties", {})
             props.update({
                 "field_id": field_id,
-                "soil_health_score": float(soil_score),
-                "soil_health_rank": int(soil_rank),
-                "risk_score": float(risk_score),
-                "risk_rank": int(risk_rank),
+                "soil_health_score": float(field_scores.soil_health_score),
+                "soil_health_rank": int(field_scores.soil_health_rank),
+                "risk_score": float(field_scores.risk_score),
+                "risk_rank": int(field_scores.risk_rank),
+                "story_value": story_value,
+                "story_status": status,
             })
             feature["properties"] = props
             features.append(feature)
+
+        centroid = _geometry_centroid(geojson["features"][0].get("geometry"))
+        if centroid:
+            label_lon.append(centroid[0])
+            label_lat.append(centroid[1])
+            label_text.append(field_id)
 
     if not features:
         logger.warning("No features to map")
@@ -328,32 +437,39 @@ def fig_field_map(
     merged_geojson = {"type": "FeatureCollection", "features": features}
 
     field_ids = [f["properties"]["field_id"] for f in features]
+    story_vals = [f["properties"]["story_value"] for f in features]
+    story_status = [f["properties"]["story_status"] for f in features]
     risk_vals = [f["properties"]["risk_score"] for f in features]
     risk_ranks = [f["properties"]["risk_rank"] for f in features]
     soil_vals = [f["properties"]["soil_health_score"] for f in features]
     soil_ranks = [f["properties"]["soil_health_rank"] for f in features]
 
-    # Create figure with Risk Index initially.
-    # Uses go.Choropleth (native geo) so no map tiles / network are required.
     fig = go.Figure()
 
+    # 0) Story layer: the headline variable, visible by default.
     fig.add_trace(
         go.Choropleth(
             geojson=merged_geojson,
             featureidkey="properties.field_id",
             locations=field_ids,
-            z=risk_vals,
-            customdata=[[r] for r in risk_ranks],
-            colorscale="Reds",
-            zmin=0, zmax=100,
-            marker_line_width=2,
-            colorbar=dict(title="Risk Score", tickvals=[0, 25, 50, 75, 100]),
-            hovertemplate="<b>%{location}</b><br>Risk: %{z:.1f} (rank %{customdata[0]}) <extra></extra>",
-            name="Risk Index",
+            z=story_vals,
+            customdata=[[s] for s in story_status],
+            colorscale=story.get("colorscale", "Blues"),
+            zmin=story.get("zmin"),
+            zmax=story.get("zmax"),
+            marker_line_width=1.5,
+            marker_line_color="#ffffff",
+            colorbar=dict(title=story_label),
+            hovertemplate=(
+                "<b>%{location}</b><br>" + story_label + ": " + story_fmt
+                + story_unit + " (%{customdata[0]})<extra></extra>"
+            ),
+            name=story_label,
             visible=True,
         )
     )
 
+    # 1) SSURGO Suitability
     fig.add_trace(
         go.Choropleth(
             geojson=merged_geojson,
@@ -363,7 +479,8 @@ def fig_field_map(
             customdata=[[r] for r in soil_ranks],
             colorscale="Greens",
             zmin=0, zmax=100,
-            marker_line_width=2,
+            marker_line_width=1.5,
+            marker_line_color="#ffffff",
             colorbar=dict(title="Suitability", tickvals=[0, 25, 50, 75, 100]),
             hovertemplate="<b>%{location}</b><br>SSURGO suitability: %{z:.1f} (rank %{customdata[0]}) <extra></extra>",
             name="SSURGO Suitability",
@@ -371,7 +488,40 @@ def fig_field_map(
         )
     )
 
-    # Buttons for toggle
+    # 2) Analyst Field Risk Index (never the default).
+    fig.add_trace(
+        go.Choropleth(
+            geojson=merged_geojson,
+            featureidkey="properties.field_id",
+            locations=field_ids,
+            z=risk_vals,
+            customdata=[[r] for r in risk_ranks],
+            colorscale="Reds",
+            zmin=0, zmax=100,
+            marker_line_width=1.5,
+            marker_line_color="#ffffff",
+            colorbar=dict(title="Risk Score", tickvals=[0, 25, 50, 75, 100]),
+            hovertemplate="<b>%{location}</b><br>Risk: %{z:.1f} (rank %{customdata[0]}) <extra></extra>",
+            name="Field Risk Index",
+            visible=False,
+        )
+    )
+
+    # 3) Field labels, always on so fields are readable without hovering.
+    fig.add_trace(
+        go.Scattergeo(
+            lon=label_lon,
+            lat=label_lat,
+            text=label_text,
+            mode="text",
+            textfont=dict(size=10, color="#1e3a5f"),
+            hoverinfo="skip",
+            showlegend=False,
+            name="Field labels",
+            visible=True,
+        )
+    )
+
     fig.update_layout(
         updatemenus=[
             dict(
@@ -379,15 +529,34 @@ def fig_field_map(
                 direction="down",
                 x=0.01, y=0.99,
                 buttons=[
-                    dict(label="Field Risk Index", method="update", args=[{"visible": [True, False]}, {"title": "Field Risk Index (higher = needs attention)"}]),
-                    dict(label="SSURGO Suitability (custom)", method="update", args=[{"visible": [False, True]}, {"title": "SSURGO Suitability (custom; higher = better)"}]),
+                    dict(
+                        label=story_label,
+                        method="update",
+                        args=[
+                            {"visible": [True, False, False, True]},
+                            {"title": story_label},
+                        ],
+                    ),
+                    dict(
+                        label="SSURGO Suitability (custom)",
+                        method="update",
+                        args=[
+                            {"visible": [False, True, False, True]},
+                            {"title": "SSURGO Suitability (custom; higher = better)"},
+                        ],
+                    ),
+                    dict(
+                        label="Field Risk Index (analyst)",
+                        method="update",
+                        args=[
+                            {"visible": [False, False, True, True]},
+                            {"title": "Field Risk Index (analyst; higher = more attention)"},
+                        ],
+                    ),
                 ]
             )
-        ]
-    )
-
-    fig.update_layout(
-        title="Field Risk Index (higher = needs attention)",
+        ],
+        title=story_label,
         geo=dict(
             fitbounds="locations",
             showland=True,
@@ -398,7 +567,7 @@ def fig_field_map(
             bgcolor="white",
         ),
         height=600,
-        margin=dict(l=0, r=0, t=40, b=0),
+        margin=dict(l=0, r=0, t=60, b=0),
     )
 
     return fig

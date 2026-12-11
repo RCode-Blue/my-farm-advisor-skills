@@ -133,13 +133,28 @@ def build_dashboard(
     logger.info("Computing SSURGO soil constraints...")
     soil_constraints = compute_soil_constraints(ctx.fields, soil_data)
 
+    # Build the brief before the figures so the map can default to the story
+    # variable the headline and actions are about.
+    field_brief = None
+    if layout in ("brief", "trends"):
+        logger.info("Building field brief...")
+        field_brief = build_field_brief(
+            ctx, soil_constraints, drainage_profiles, ndvi_matrix,
+            rotation_data, weather_data,
+        )
+        if field_brief is None:
+            logger.warning("Field brief unavailable; falling back to standard layout")
+
     # Build figures
     logger.info("Building figures...")
     figures_dict = {
         "ndvi": fig_ndvi_variability(ctx.fields, ndvi_data, ndvi_matrix, region),
         "climate": fig_climate_context(ctx.fields, weather_data, region),
         "field_map": fig_field_map(
-            ctx.fields, boundaries, soil_health_scores, risk_scores, region
+            ctx.fields, boundaries, soil_health_scores, risk_scores, region,
+            constraints=soil_constraints,
+            drainage_profiles=drainage_profiles,
+            story=(field_brief or {}).get("story"),
         ),
         "soil": fig_soil_comparison(
             ctx.fields, soil_health_scores
@@ -150,23 +165,8 @@ def build_dashboard(
         "constraints": fig_constraint_heatmap(soil_constraints),
     }
 
-    # Build narrative
-    from narrative import build_narrative
-    logger.info("Building narrative...")
-    narrative = build_narrative(
-        ctx, soil_health_scores, risk_scores, soil_constraints
-    )
-
-    field_brief = None
-    if layout in ("brief", "trends"):
-        logger.info("Building field brief...")
-        field_brief = build_field_brief(
-            ctx, soil_constraints, drainage_profiles, ndvi_matrix,
-            rotation_data, weather_data,
-        )
-        if field_brief is None:
-            logger.warning("Field brief unavailable; falling back to standard layout")
-        elif layout == "trends":
+    if field_brief is not None:
+        if layout == "trends":
             figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
             figures_dict["trends_rain"] = fig_trends_rain(field_brief)
             figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
@@ -175,6 +175,13 @@ def build_dashboard(
             figures_dict["brief_season"] = fig_brief_season(field_brief)
             figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
             figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
+
+    # Build narrative
+    from narrative import build_narrative
+    logger.info("Building narrative...")
+    narrative = build_narrative(
+        ctx, soil_health_scores, risk_scores, soil_constraints
+    )
 
     # Determine output path
     if output_path is None:

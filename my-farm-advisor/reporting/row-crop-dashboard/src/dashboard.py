@@ -125,12 +125,24 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
     )
     soil_constraints = compute_soil_constraints(ctx.fields, soil_data)
 
+    # Build the brief before the figures so the map can default to the story
+    # variable the headline and actions are about.
+    field_brief = build_field_brief(
+        ctx, soil_constraints, drainage_profiles, ndvi_matrix, rotation_data,
+        weather_data,
+    )
+    if field_brief is None:
+        logger.warning(f"Field brief unavailable for {grower_slug}; using standard layout")
+
     # Build figures
     figures_dict = {
         "ndvi": fig_ndvi_variability(ctx.fields, ndvi_data, ndvi_matrix, region),
         "climate": fig_climate_context(ctx.fields, weather_data, region),
         "field_map": fig_field_map(
-            ctx.fields, boundaries, soil_health_scores, risk_scores, region
+            ctx.fields, boundaries, soil_health_scores, risk_scores, region,
+            constraints=soil_constraints,
+            drainage_profiles=drainage_profiles,
+            story=(field_brief or {}).get("story"),
         ),
         "soil": fig_soil_comparison(
             ctx.fields, soil_health_scores
@@ -141,18 +153,12 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
         "constraints": fig_constraint_heatmap(soil_constraints),
     }
 
-    # Build the grower brief and its card figures (default layout)
-    field_brief = build_field_brief(
-        ctx, soil_constraints, drainage_profiles, ndvi_matrix, rotation_data,
-        weather_data,
-    )
+    # Add the brief card figures.
     if field_brief is not None:
         figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
         figures_dict["trends_rain"] = fig_trends_rain(field_brief)
         figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
         figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
-    else:
-        logger.warning(f"Field brief unavailable for {grower_slug}; using standard layout")
 
     # Build narrative (interpretation blocks)
     narrative = build_narrative(
