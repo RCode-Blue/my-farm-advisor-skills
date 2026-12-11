@@ -17,6 +17,7 @@ import pandas as pd
 
 from constraints import CONSTRAINT
 from data_loader import poor_share_strict
+from farm_stories import get_farm_story
 
 FERTILITY_STATUS_COLS = {
     "om_status": "organic matter",
@@ -170,6 +171,248 @@ def _crop_label(rotation_data: dict) -> Optional[str]:
     return _join(labels) if labels else None
 
 
+def _build_farm_specific_brief(
+    farm_story: dict,
+    ctx,
+    fields_df: pd.DataFrame,
+    drainage_profiles: dict,
+    ndvi_matrix: dict,
+    rotation_data: dict,
+    weather_data: dict,
+    suitability_scores: Optional[pd.DataFrame],
+    next_season: int,
+    today: Optional[date] = None,
+) -> dict:
+    """
+    Build brief for farm-specific story (IA drainage, IL water, NE soybean).
+    """
+    story_type = farm_story.get('story_type')
+    
+    # Common setup
+    n_fields = len(fields_df)
+    
+    # Note: We don't build NDVI frame here since farm-specific stories use their own NDVI analysis
+    # The stories were already computed with detailed crop-level NDVI data
+    
+    # Header
+    farm_metadata = getattr(ctx, "farm_metadata", {}) or {}
+    title = (
+        farm_metadata.get("display_name")
+        or getattr(ctx, "farm_slug", None)
+        or getattr(ctx, "grower_slug", "Farm")
+    )
+    subtitle_parts = [f"{n_fields} field{'s' if n_fields != 1 else ''}"]
+    crop_label = _crop_label(rotation_data)
+    if crop_label:
+        subtitle_parts.append(crop_label)
+    
+    # Build story-specific actions and KPIs
+    headline = farm_story.get('headline', 'Farm analysis complete')
+    kpis = []
+    actions = []
+    
+    if story_type == 'ia_drainage':
+        # IA: Drainage-canopy correlation
+        wettest_year = farm_story.get('wettest_year')
+        wettest_precip = farm_story.get('wettest_precip')
+        top_losers = farm_story.get('top_losers', [])
+        field_drops = farm_story.get('field_drops', {})
+        
+        # KPI: Wettest year
+        kpis.append({
+            "label": f"{wettest_year} rainfall",
+            "value": f"{wettest_precip:.0f} mm",
+            "sub": f"Wettest on record",
+            "icon": "droplet",
+        })
+        
+        # KPI: Top losers
+        if top_losers and field_drops:
+            avg_loss = np.mean([field_drops[fid] for fid in top_losers])
+            kpis.append({
+                "label": f"Canopy loss {wettest_year}",
+                "value": f"{abs(avg_loss)*100:.1f}%",
+                "sub": f"In {', '.join(top_losers[:2])}",
+                "icon": "leaf",
+            })
+        
+        # Action: Check drainage on top losers
+        if top_losers:
+            actions.append({
+                "icon": "droplet",
+                "title": f"Inspect drainage on {_join(top_losers)}",
+                "why": f"Poorest-drained fields with biggest {wettest_year} canopy losses",
+                "priority": "High",
+            })
+        
+        # Map story: show drainage
+        story = dict(DRAINAGE_STORY)
+        story["caption"] = "Darker = more poorly or very poorly drained soil."
+        
+    elif story_type == 'il_water_management':
+        # IL: High-AWC + poor drainage in drying trend
+        early_rain = farm_story.get('early_rain_avg')
+        recent_rain = farm_story.get('recent_rain_avg')
+        declining_fields = farm_story.get('declining_fields', [])
+        field_awc = farm_story.get('field_awc', {})
+        field_trend = farm_story.get('field_trend', {})
+        
+        # KPI: Rainfall trend
+        if early_rain and recent_rain:
+            kpis.append({
+                "label": "Rainfall trend",
+                "value": f"{recent_rain - early_rain:+.0f} mm",
+                "sub": f"2021-22 avg {early_rain:.0f} → 2023-25 avg {recent_rain:.0f}",
+                "icon": "droplet",
+            })
+        
+        # KPI: Declining fields
+        if declining_fields and field_trend:
+            avg_decline = np.mean(list(field_trend.values()))
+            kpis.append({
+                "label": f"High-risk fields",
+                "value": f"{len(declining_fields)}",
+                "sub": f"Avg {abs(avg_decline)*100:.1f}% annual decline",
+                "icon": "alert-triangle",
+            })
+        
+        # Actions: Inspect top 2 worst, monitor next tier
+        top_declining = sorted(declining_fields, key=lambda f: field_trend.get(f, 0))[:2]
+        next_tier = sorted(declining_fields, key=lambda f: field_trend.get(f, 0))[2:5]
+        
+        if top_declining:
+            actions.append({
+                "icon": "droplet",
+                "title": f"Inspect tile lines on {_join(top_declining)}",
+                "why": f"Highest AWC + worst drainage + steepest decline",
+                "priority": "High",
+            })
+        
+        if next_tier:
+            actions.append({
+                "icon": "eye",
+                "title": f"Monitor soil moisture on {_join(next_tier)}",
+                "why": f"Medium-risk; preventive management",
+                "priority": "Medium",
+            })
+        
+        # Map story: show drainage
+        story = dict(DRAINAGE_STORY)
+        story["caption"] = "Darker = more poorly drained soil. High water-holding + poor drainage = stress in drying years."
+        
+    elif story_type == 'ne_soybean_wet':
+        # NE: Soybean wet sensitivity
+        wettest_year = farm_story.get('wettest_year')
+        wettest_precip = farm_story.get('wettest_precip')
+        corn_ndvi = farm_story.get('corn_ndvi')
+        soy_ndvi = farm_story.get('soy_ndvi')
+        soy_loss_pct = farm_story.get('soy_loss_pct', 0)
+        soy_fields = farm_story.get('soy_fields', [])
+        
+        # KPI: Wettest year
+        kpis.append({
+            "label": f"{wettest_year} rainfall",
+            "value": f"{wettest_precip:.0f} mm",
+            "sub": f"Record high",
+            "icon": "droplet",
+        })
+        
+        # KPI: Soybean loss
+        kpis.append({
+            "label": f"Soybean underperformance",
+            "value": f"{soy_loss_pct:.1f}%",
+            "sub": f"vs corn in extreme wet year",
+            "icon": "leaf",
+        })
+        
+        # Action: Rotation planning
+        if soy_fields:
+            actions.append({
+                "icon": "sprout",
+                "title": f"Plan 2026 rotation: avoid soybean on {_join(soy_fields[:3])}",
+                "why": f"Soybean vulnerable to wetness; {soy_loss_pct:.1f}% loss in {wettest_year} extreme rain",
+                "priority": "High",
+            })
+        
+        # Action: Opportunity
+        actions.append({
+            "icon": "corn",
+            "title": "Increase corn acreage if rotation allows",
+            "why": f"Corn stable at {corn_ndvi:.3f} NDVI even in record wet year; reliable in all conditions",
+            "priority": "Low",
+        })
+        
+        # Map story: show suitability (all well-drained, so not drainage-focused)
+        story = {
+            "key": "suitability",
+            "column": None,
+            "label": "SSURGO Suitability (custom)",
+            "unit": "",
+            "digits": 0,
+            "zmin": 0.0,
+            "zmax": 100.0,
+            "colorscale": "Greens",
+            "caption": "Darker = better relative soil suitability.",
+        }
+    
+    else:
+        # Fallback
+        story = {
+            "key": "suitability",
+            "column": None,
+            "label": "SSURGO Suitability (custom)",
+            "unit": "",
+            "digits": 0,
+            "zmin": 0.0,
+            "zmax": 100.0,
+            "colorscale": "Greens",
+            "caption": "Darker = better relative soil suitability.",
+        }
+    
+    # Ensure we have 4 KPIs
+    while len(kpis) < 4:
+        kpis.append({
+            "label": "Data available",
+            "value": f"{n_fields}",
+            "sub": f"fields analyzed",
+            "icon": "map",
+        })
+    
+    kpis = kpis[:4]
+    
+    # Ensure we have actions
+    if not actions:
+        actions.append({
+            "icon": "info",
+            "title": "Review this analysis",
+            "why": "Consult with your agronomist to validate findings",
+            "priority": "Medium",
+        })
+    
+    actions = actions[:5]
+    for i, action in enumerate(actions, start=1):
+        action["rank"] = i
+    
+    return {
+        "title": title,
+        "subtitle": " · ".join(subtitle_parts),
+        "warning": None,
+        "headline": headline,
+        "story": story,
+        "kpis": kpis,
+        "season": None,
+        "drainage": None,
+        "actions": actions,
+        "actions_title": f"What to do before {next_season}",
+        "sources": (
+            "Sources: Sentinel-2 and Landsat imagery, NASA POWER weather, USDA SSURGO "
+            "soil survey. Planning aid only; confirm with scouting and your agronomist."
+        ),
+        "fields": [],
+        "next_season": next_season,
+    }
+
+
 def build_field_brief(
     ctx,
     soil_constraints: Optional[pd.DataFrame],
@@ -178,6 +421,7 @@ def build_field_brief(
     rotation_data: Optional[dict] = None,
     weather_data: Optional[dict] = None,
     suitability_scores: Optional[pd.DataFrame] = None,
+    ndvi_data: Optional[dict] = None,
     today: Optional[date] = None,
 ) -> Optional[dict]:
     """
@@ -215,6 +459,18 @@ def build_field_brief(
         len((rotation_data.get(fid) or {}).get("rotation_sequence") or [])
         for fid in fields_df["field_id"]
     ]
+
+    # ----- Try farm-specific story builder (IA, IL, NE) -----
+    # Pass ndvi_data (which has by_crop structure) to farm story builders
+    farm_story = get_farm_story(
+        ctx.grower_slug, ctx, fields_df, drainage_profiles, ndvi_data, weather_data
+    )
+    if farm_story is not None:
+        # Farm-specific story applies; build specialized brief
+        return _build_farm_specific_brief(
+            farm_story, ctx, fields_df, drainage_profiles, ndvi_matrix, 
+            rotation_data, weather_data, suitability_scores, next_season
+        )
 
     # ----- Season evidence -----
     ndvi_df = _ndvi_frame(ndvi_matrix)
