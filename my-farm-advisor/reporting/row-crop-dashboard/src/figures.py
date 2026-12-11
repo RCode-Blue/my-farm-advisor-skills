@@ -1264,7 +1264,7 @@ def fig_brief_drainage_mix(brief: Optional[dict]) -> Optional[go.Figure]:
 
 
 # ---------------------------------------------------------------------------
-# Trends + KPIs prototype figures
+# Grower brief: Trends + KPIs figures
 # ---------------------------------------------------------------------------
 TRENDS_OLIVE = "#6b7f3a"
 TRENDS_OLIVE_DARK = "#4f6b2a"

@@ -53,7 +53,7 @@ def build_dashboard(
     grower_slug: str,
     data_root: Path,
     output_path: Path = None,
-    layout: str = "standard",
+    layout: str = "trends",
 ) -> Path:
     """
     Build and export dashboard HTML for a grower.
@@ -62,8 +62,10 @@ def build_dashboard(
         grower_slug: grower identifier
         data_root: data-pipeline root directory
         output_path: destination HTML file (optional)
-        layout: "standard" (all sections) or "brief" (grower brief first,
-            existing sections in a collapsible appendix)
+        layout: "trends" (default grower brief with the Trends + KPIs card),
+            "brief" (previous brief variant), or "standard" (detail-first
+            analyst view); the grower layouts put the existing sections in a
+            collapsible appendix
 
     Returns:
         Path to output HTML file
@@ -167,6 +169,7 @@ def build_dashboard(
         elif layout == "trends":
             figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
             figures_dict["trends_rain"] = fig_trends_rain(field_brief)
+            figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
             figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
         else:
             figures_dict["brief_season"] = fig_brief_season(field_brief)
@@ -240,10 +243,10 @@ Examples:
     )
     parser.add_argument(
         "--layout",
-        choices=["standard", "brief", "trends"],
-        default="standard",
-        help="Page layout: 'standard' (default), 'brief' (grower brief), or "
-             "'trends' (Trends + KPIs prototype)",
+        choices=["trends", "brief", "standard"],
+        default="trends",
+        help="Page layout: 'trends' (default grower brief), 'brief' "
+             "(previous brief variant), or 'standard' (detail-first view)",
     )
     parser.add_argument(
         "-v", "--verbose",

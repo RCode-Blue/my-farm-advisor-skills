@@ -196,7 +196,7 @@ for grower in test_growers:
 
     print(f"✓ {grower}: {len(figs)} figures generated\n")
 
-# Field brief layout (prototype: Iowa only)
+# Previous brief variant (ia-grower)
 from data_loader import load_drainage_profiles, apply_drainage_profiles
 from brief import build_field_brief
 from figures import fig_brief_season, fig_brief_drainage_mix, fig_brief_drainage_loss
@@ -234,22 +234,58 @@ if banned:
     sys.exit(1)
 print(f"✓ Brief: \"{brief['headline']}\" | {len(brief['kpis'])} KPIs, {len(brief['actions'])} actions, 3 figures")
 
-# Trends + KPIs prototype
+# Default grower layout: Trends + KPIs, checked on every demo grower
 from figures import fig_trends_canopy, fig_trends_rain
 from template import _build_trends_html
-trends_html = _build_trends_html(brief)
-if "fig-trends-canopy" not in trends_html or "fig-trends-rain" not in trends_html:
-    print("✗ Trends layout missing figure containers")
-    sys.exit(1)
-if len(brief["kpis"]) != 4:
-    print(f"✗ Trends layout expects 4 KPI tiles, got {len(brief['kpis'])}")
-    sys.exit(1)
-for fn in (fig_trends_canopy, fig_trends_rain):
-    fig = fn(brief)
-    if fig is None or 'http' in fig.to_json().lower():
-        print(f"✗ {fn.__name__} missing or contains URLs")
+
+print(f"{'='*60}\nGROWER LAYOUT (trends, all growers)\n{'='*60}")
+for grower in test_growers:
+    gctx = load_grower_context(grower, data_root)
+    ghorizons = load_soil_horizons(gctx)
+    gprofiles = load_drainage_profiles(gctx, ghorizons, load_soil_types(gctx))
+    gsoil = apply_drainage_profiles(load_soil(gctx), gprofiles)
+    gbrief = build_field_brief(
+        gctx, compute_soil_constraints(gctx.fields, gsoil), gprofiles,
+        _ndvi_year_matrix(gctx, load_ndvi(gctx)), load_rotation(gctx), load_weather(gctx),
+    )
+    if gbrief is None or not gbrief.get("headline"):
+        print(f"✗ {grower}: grower brief missing")
         sys.exit(1)
-print(f"✓ Trends + KPIs: 4 tiles, 2 figures, {len(brief['actions'])} actions")
+    if len(gbrief["kpis"]) != 4 or not 2 <= len(gbrief["actions"]) <= 5:
+        print(f"✗ {grower}: brief size off: {len(gbrief['kpis'])} KPIs, "
+              f"{len(gbrief['actions'])} actions")
+        sys.exit(1)
+    for action in gbrief["actions"]:
+        missing = [k for k in ("icon", "title", "why", "priority") if not action.get(k)]
+        if missing or action.get("priority") not in ("High", "Medium", "Low"):
+            print(f"✗ {grower}: action {action.get('rank')} missing {missing} or bad priority")
+            sys.exit(1)
+
+    trends_html = _build_trends_html(gbrief)
+    marks = [
+        'class="trends-top"', 'trends-headline-card', 'fig-trends-canopy',
+        'class="trends-tiles"', 'fig-trends-rain', 'class="brief-actions"',
+    ]
+
+    positions = [trends_html.find(m) for m in marks]
+    if not all(p > 0 for p in positions) or positions != sorted(positions):
+        print(f"✗ {grower}: trends layout order/containers wrong")
+        sys.exit(1)
+    banned = [w for w in ("http://", "https://", "risk index", "suitability", "°f", " in/in")
+              if w in trends_html.lower()]
+    if banned:
+        print(f"✗ {grower}: trends layout contains {banned}")
+        sys.exit(1)
+    figure_fns = [fig_trends_canopy, fig_trends_rain, fig_brief_drainage_mix]
+    if gbrief.get("drainage"):
+        figure_fns.append(fig_brief_drainage_loss)
+    for fn in figure_fns:
+        fig = fn(gbrief)
+        if fig is None or 'http' in fig.to_json().lower():
+            print(f"✗ {grower}: {fn.__name__} missing or contains URLs")
+            sys.exit(1)
+    print(f"✓ {grower}: {len(gbrief['kpis'])} KPI tiles, 2 card figures, "
+          f"2 appendix figures, {len(gbrief['actions'])} actions | {gbrief['headline'][:58]}…")
 
 print("\n✓ All validation checks passed")
 PYTEST

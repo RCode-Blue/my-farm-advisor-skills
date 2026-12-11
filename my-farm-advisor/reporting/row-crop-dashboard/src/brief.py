@@ -265,7 +265,11 @@ def build_field_brief(
     kpis.append({
         "label": "Fields mostly wet soil",
         "value": f"{len(drainage_limited)} of {n_fields}",
-        "sub": "Poorly drained soil is dominant",
+        "sub": (
+            "Poorly drained soil is dominant"
+            if len(drainage_limited)
+            else "Wet soil is not the main limit"
+        ),
         "icon": "layers",
     })
 
@@ -377,13 +381,26 @@ def build_field_brief(
         fields_df.loc[fields_df["poor_share"].idxmin(), "field_id"]
         if fields_df["poor_share"].notna().any() else None
     )
-    for r in corn_heavy.itertuples():
-        why = f"Corn in {int(r.corn_years)} of {r.rotation_years} seasons"
-        if r.field_id == best_drained:
-            why += "; your best-drained field"
+    corn_ids = corn_heavy["field_id"].tolist()
+    if corn_ids:
+        if len(corn_ids) == 1:
+            r = corn_heavy.iloc[0]
+            why = f"Corn in {int(r['corn_years'])} of {r['rotation_years']} seasons"
+            if r["field_id"] == best_drained:
+                why += "; your best-drained field"
+            title = f"Break up corn-on-corn on {r['field_id']}"
+        else:
+            why = (
+                f"{_join(corn_ids)} — corn in "
+                f"{_range(corn_heavy['corn_years'].tolist(), '{:.0f}')} of "
+                f"{_range(corn_heavy['rotation_years'].tolist(), '{:.0f}')} seasons"
+            )
+            if best_drained in corn_ids:
+                why += "; includes your best-drained field"
+            title = f"Break up corn-on-corn on {len(corn_ids)} fields"
         actions.append({
             "icon": "sprout",
-            "title": f"Break up corn-on-corn on {r.field_id}",
+            "title": title,
             "why": why,
             "priority": "Low",
         })

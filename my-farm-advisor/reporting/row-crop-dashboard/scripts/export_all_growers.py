@@ -62,6 +62,12 @@ Examples:
         help="Continue on export errors instead of stopping",
     )
     parser.add_argument(
+        "--layout",
+        choices=["trends", "brief", "standard"],
+        default="trends",
+        help="Page layout (default: trends, the grower brief)",
+    )
+    parser.add_argument(
         "-v", "--verbose",
         action="store_true",
         help="Enable verbose logging",
@@ -116,6 +122,7 @@ Examples:
             grower_slugs=grower_slugs,
             output_base_dir=output_dir,
             skip_errors=args.skip_errors,
+            layout=args.layout,
         )
 
         # Print summary

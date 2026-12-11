@@ -66,9 +66,9 @@ grower/farms/<farm>/fields/<field>/
 
 ### Phase 5: Rendering & Narrative
 - `template.py`: assemble HTML with Plotly figures, scores, breakdowns
-- `brief.py`: rule-based grower field brief (headline, KPIs, actions) for
-  `--layout brief`; uses threshold flags, drainage mix, and raw NDVI only, never
-  the custom suitability or risk composites
+- `brief.py`: rule-based grower field brief (headline, KPIs, actions) for the
+  default grower layout (`--layout trends`); uses threshold flags, drainage mix,
+  and raw NDVI only, never the custom suitability or risk composites
 - Auto-generated narrative explaining top-risk fields, constraints, opportunities
 - Target < ~15 MB
 

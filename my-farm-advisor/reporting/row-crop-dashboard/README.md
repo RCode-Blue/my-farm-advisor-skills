@@ -35,8 +35,11 @@ python src/build_dashboard.py --grower ia-grower --verbose
 # Custom output
 python src/build_dashboard.py --grower il-grower --out /tmp/report.html
 
-# Grower field brief first (headline, KPIs, actions); full detail in an appendix
-python src/build_dashboard.py --grower ia-grower --layout brief
+# Grower brief (default): headline, Trends + KPIs, actions; detail in an appendix
+python src/build_dashboard.py --grower ia-grower
+
+# Detail-first analyst view
+python src/build_dashboard.py --grower ia-grower --layout standard
 
 # Batch export all growers
 python scripts/export_all_growers.py --data-root /path/to/data-pipeline --skip-errors

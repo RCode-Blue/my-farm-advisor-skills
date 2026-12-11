@@ -385,7 +385,7 @@ def render_html(
     drainage_profiles: Optional[dict] = None,
     soil_constraints: Optional[pd.DataFrame] = None,
     field_brief: Optional[dict] = None,
-    brief_style: str = "brief",
+    brief_style: str = "trends",
 ) -> str:
     """
     Render self-contained HTML dashboard.
@@ -405,7 +405,8 @@ def render_html(
         soil_constraints: optional transparent SSURGO constraint profile
         field_brief: optional grower brief; when set, the brief leads the page
             and the existing sections move into a collapsible appendix
-        brief_style: "brief" (default) or "trends" (Trends + KPIs prototype)
+        brief_style: "trends" (default, Trends + KPIs) or "brief" (previous
+            brief variant)
 
     Returns:
         HTML string (self-contained, offline)
@@ -803,7 +804,7 @@ def render_html(
         .brief-action-title { font-size: 14px; font-weight: 600; }
         .brief-action-why { font-size: 13px; color: var(--brief-ink-2); }
         .brief-sources { font-size: 12px; color: var(--brief-ink-3); margin-top: 10px !important; }
-        /* ----- Trends + KPIs prototype ----- */
+        /* ----- Grower brief: Trends + KPIs ----- */
         body.trends-page { background: #faf9f5; }
         body.trends-page .navbar { background: #3f5522; }
         .trends {
@@ -1857,6 +1858,7 @@ def render_html(
             + '<details class="appendix" id="appendix">'
             + '<summary>Field detail, soil data, and methods</summary>'
             + '<div class="appendix-body">'
+            + _build_brief_drainage_loss_html(field_brief)
             + _build_brief_drainage_mix_html()
             + detail_sections_html
             + _build_methods_html(narrative)
@@ -2252,6 +2254,7 @@ def render_html(
                     ? {{responsive: true, displayModeBar: true, scrollZoom: true,
                         displaylogo: false, doubleClick: 'reset'}}
                     : (name === 'brief_season' || name === 'brief_drainage_loss'
+                        || name === 'brief_drainage_mix'
                         || name === 'trends_canopy' || name === 'trends_rain')
                         ? {{responsive: true, displayModeBar: false}}
                         : {{responsive: true, displayModeBar: true}};
@@ -2808,20 +2811,7 @@ def _build_field_brief_html(brief: dict) -> str:
     </div>
     """
 
-    drainage_html = ""
-    if brief.get("drainage"):
-        d = brief["drainage"]
-        drainage_html = f"""
-    <div class="brief-card">
-        <p class="brief-card-title">{_esc(d["title"])}</p>
-        <p class="brief-card-sub">{_esc(d["caption"])}</p>
-        <div class="brief-legend">
-            <span><i style="background:#f47230;border-radius:50%"></i>Check drainage first</span>
-            <span><i style="background:#a3a3a3;border-radius:2px"></i>Other fields</span>
-        </div>
-        <div id="fig-brief-drainage-loss" class="figure-container" style="min-height:320px;"></div>
-    </div>
-    """
+    drainage_html = _build_brief_drainage_loss_html(brief)
 
     rows = _brief_action_rows(brief.get("actions", []))
     actions_html = f"""
@@ -2871,7 +2861,7 @@ def _plant_svg() -> str:
 
 
 def _build_trends_html(brief: dict) -> str:
-    """Trends + KPIs prototype: line chart, 2x2 tiles, rainfall bars, actions."""
+    """Grower brief: canopy line, 2x2 KPI tiles, rainfall bars, actions."""
     warning_html = ""
     if brief.get("warning"):
         warning_html = (
@@ -2929,6 +2919,24 @@ def _build_trends_html(brief: dict) -> str:
         """
         "</section>"
     )
+
+
+def _build_brief_drainage_loss_html(brief: dict) -> str:
+    """Evidence card: poorly drained share vs canopy loss in the wettest year."""
+    if not brief.get("drainage"):
+        return ""
+    d = brief["drainage"]
+    return f"""
+    <div class="brief-card">
+        <p class="brief-card-title">{_esc(d["title"])}</p>
+        <p class="brief-card-sub">{_esc(d["caption"])}</p>
+        <div class="brief-legend">
+            <span><i style="background:#f47230;border-radius:50%"></i>Check drainage first</span>
+            <span><i style="background:#a3a3a3;border-radius:2px"></i>Other fields</span>
+        </div>
+        <div id="fig-brief-drainage-loss" class="figure-container" style="min-height:320px;"></div>
+    </div>
+    """
 
 
 def _build_brief_drainage_mix_html() -> str:

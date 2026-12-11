@@ -32,6 +32,8 @@ from data_loader import (
     load_soil_horizons,
     load_soil_restrictions,
     load_soil_types,
+    load_drainage_profiles,
+    apply_drainage_profiles,
 )
 from regions import get_region
 from scores import compute_soil_health, compute_risk_index
@@ -43,8 +45,13 @@ from figures import (
     fig_soil_comparison,
     fig_texture_triangle,
     fig_constraint_heatmap,
+    fig_trends_canopy,
+    fig_trends_rain,
+    fig_brief_drainage_loss,
+    fig_brief_drainage_mix,
     _ndvi_year_matrix,
 )
+from brief import build_field_brief
 from template import render_html
 from export import export_dashboard_html
 from narrative import build_narrative
@@ -104,6 +111,8 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
     soil_horizons = load_soil_horizons(ctx)
     soil_restrictions = load_soil_restrictions(ctx)
     soil_types = load_soil_types(ctx)
+    drainage_profiles = load_drainage_profiles(ctx, soil_horizons, soil_types)
+    soil_data = apply_drainage_profiles(soil_data, drainage_profiles)
     region = get_region(ctx.farm_metadata)
 
     # Compute NDVI matrix (optional, for heatmap optimization)
@@ -132,6 +141,19 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
         "constraints": fig_constraint_heatmap(soil_constraints),
     }
 
+    # Build the grower brief and its card figures (default layout)
+    field_brief = build_field_brief(
+        ctx, soil_constraints, drainage_profiles, ndvi_matrix, rotation_data,
+        weather_data,
+    )
+    if field_brief is not None:
+        figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
+        figures_dict["trends_rain"] = fig_trends_rain(field_brief)
+        figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
+        figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
+    else:
+        logger.warning(f"Field brief unavailable for {grower_slug}; using standard layout")
+
     # Build narrative (interpretation blocks)
     narrative = build_narrative(
         ctx, soil_health_scores, risk_scores, soil_constraints
@@ -149,6 +171,7 @@ def load_grower_dashboard_data(grower_slug: str) -> dict:
         "soil_types": soil_types,
         "soil_summary": soil_data,
         "soil_constraints": soil_constraints,
+        "field_brief": field_brief,
     }
     _grower_cache[grower_slug] = result
     
@@ -232,6 +255,8 @@ def dashboard(grower: str):
             soil_types=data["soil_types"],
             soil_summary=data["soil_summary"],
             soil_constraints=data["soil_constraints"],
+            field_brief=data["field_brief"],
+            brief_style="trends",
         )
         
         return html_content, 200, {"Content-Type": "text/html; charset=utf-8"}
@@ -306,6 +331,8 @@ def api_export():
             soil_types=data["soil_types"],
             soil_summary=data["soil_summary"],
             soil_constraints=data["soil_constraints"],
+            field_brief=data["field_brief"],
+            brief_style="trends",
             output_dir=Path("/tmp/opencode/exports"),
         )
         

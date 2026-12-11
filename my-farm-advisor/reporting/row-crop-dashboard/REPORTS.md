@@ -21,9 +21,9 @@ Reports live in:
 Paste one of these into your browser address bar:
 
 ```
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261210_040234.html
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261210_034213.html
-file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261210_034217.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ia-grower_20261211_025839.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_il-grower_20261211_025844.html
+file:///home/coder/workspace/main-checkout/my-farm-advisor/reporting/row-crop-dashboard/reports/row-crop-dashboard_ne-grower_20261211_025848.html
 ```
 
 ### **Option 2: Flask Server**
@@ -42,17 +42,19 @@ Then open: `http://localhost:5000/admin`
 
 | Region | Filename | Size |
 |--------|----------|------|
-| Iowa | `row-crop-dashboard_ia-grower_20261210_040234.html` | 5.2 MB |
-| Illinois | `row-crop-dashboard_il-grower_20261210_034213.html` | 4.9 MB |
-| Nebraska | `row-crop-dashboard_ne-grower_20261210_034217.html` | 5.0 MB |
+| Iowa | `row-crop-dashboard_ia-grower_20261211_025839.html` | 5.2 MB |
+| Illinois | `row-crop-dashboard_il-grower_20261211_025844.html` | 5.0 MB |
+| Nebraska | `row-crop-dashboard_ne-grower_20261211_025848.html` | 5.0 MB |
 
 Sizes are larger than the old exports because the full Plotly.js bundle is now
 inlined (this is what makes the reports truly offline).
 
-The Iowa report uses the **field brief layout** (`--layout brief`): a grower
-page with one headline, four KPI tiles, two evidence charts, and a prioritized
-action list, with every section listed below moved into a collapsible appendix
-(appended when printed). Illinois and Nebraska use the standard layout.
+All three reports use the default **grower brief layout** (`--layout trends`):
+a one-screen page with a headline, the Trends + KPIs card (canopy line, four
+KPI tiles, rainfall bars), and a prioritized action list. The drainage evidence,
+field detail, soil data, score tables, and methods move into a collapsible
+appendix that is appended when printed. `--layout standard` produces the
+detail-first view, and `--layout brief` keeps the previous brief variant.
 
 Each report includes:
 - ✅ Dashboard Overview (data-driven summary + top-risk field; standard layout only)
@@ -75,8 +77,9 @@ source /home/coder/my-farm-advisor-runtime/data-pipeline/.venv/bin/activate
 export DATA_PIPELINE_DATA_ROOT=/home/coder/my-farm-advisor-runtime
 
 # Build one grower into reports/ (output filename is timestamped)
-python build_dashboard.py --grower ia-grower --layout brief --out ../reports/ia-grower.html
+python build_dashboard.py --grower ia-grower --out ../reports/ia-grower.html
 python build_dashboard.py --grower il-grower --out ../reports/il-grower.html
+python build_dashboard.py --grower ne-grower --out ../reports/ne-grower.html
 
 # Or batch-export all growers
 python ../scripts/export_all_growers.py \
