@@ -255,6 +255,7 @@ def fig_climate_context(
         yaxis2=dict(title=f"Growing Degree Days ({gdd_unit})", overlaying="y", side="right"),
         hovermode="x unified",
         height=400,
+        legend=dict(orientation="h", yanchor="top", y=-0.2, xanchor="center", x=0.5),
     )
 
     return fig
