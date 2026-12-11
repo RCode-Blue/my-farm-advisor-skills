@@ -1565,3 +1565,156 @@ def fig_trends_rain(brief: Optional[dict]) -> Optional[go.Figure]:
     fig.update_xaxes(range=[0, max(values) * 1.2], title="mm", showgrid=True, gridcolor=TRENDS_GRID)
     fig.update_yaxes(tickfont=dict(size=11))
     return fig
+
+
+# ============================================================================
+# FARM-SPECIFIC FIGURE BUILDERS (IA, IL, NE)
+# ============================================================================
+
+def fig_ia_field_drainage_loss(farm_story: dict, fields_df: pd.DataFrame) -> Optional[go.Figure]:
+    """
+    Iowa: Field drainage loss grid.
+    Sized by NDVI drop magnitude, colored by drainage status.
+    """
+    if not farm_story or farm_story.get('story_type') != 'ia_drainage':
+        return None
+    
+    field_drops = farm_story.get('field_drops', {})
+    drainage_limited = farm_story.get('drainage_limited', set())
+    
+    if not field_drops:
+        return None
+    
+    # Get field data
+    field_ids = []
+    drops = []
+    drainage_status = []
+    
+    for fid in sorted(field_drops.keys()):
+        drop = field_drops[fid]
+        field_ids.append(fid)
+        drops.append(abs(drop) * 100)  # Convert to percentage
+        is_poor = fid in drainage_limited
+        drainage_status.append('Poorly Drained' if is_poor else 'Well Drained')
+    
+    # Color by drainage
+    colors = ['#d73027' if s == 'Poorly Drained' else '#1a9850' for s in drainage_status]
+    
+    fig = go.Figure(
+        go.Bar(
+            x=field_ids,
+            y=drops,
+            marker_color=colors,
+            text=[f'{d:.1f}%' for d in drops],
+            textposition='outside',
+            hovertemplate='<b>%{x}</b><br>Canopy loss: %{y:.1f}%<br>%{customdata}<extra></extra>',
+            customdata=drainage_status,
+        )
+    )
+    
+    fig.update_layout(
+        title='2024 Canopy Loss by Field (sized by drop, colored by drainage)',
+        xaxis_title='Field',
+        yaxis_title='NDVI Loss (%)',
+        height=350,
+        showlegend=False,
+        hovermode='closest',
+    )
+    
+    return fig
+
+
+def fig_il_field_water_risk(farm_story: dict) -> Optional[go.Figure]:
+    """
+    Illinois: Field water risk grid.
+    Red (declining), Yellow (stable), Green (improving).
+    """
+    if not farm_story or farm_story.get('story_type') != 'il_water_management':
+        return None
+    
+    declining_fields = farm_story.get('declining_fields', [])
+    field_trend = farm_story.get('field_trend', {})
+    
+    if not declining_fields:
+        return None
+    
+    # Categorize all fields
+    all_fields = set(field_trend.keys())
+    declining_set = set(declining_fields)
+    improving = [f for f in all_fields if field_trend.get(f, 0) > 0.005]
+    stable = [f for f in all_fields if f not in declining_set and f not in improving]
+    
+    # Build data
+    categories = ['Declining\n(High Risk)', 'Stable', 'Improving']
+    counts = [len(declining_set), len(stable), len(improving)]
+    colors = ['#d73027', '#fee08b', '#1a9850']
+    
+    # Create subtext with field names
+    field_text = [
+        '<br>'.join(sorted(declining_fields)[:5]),  # Show top 5
+        '<br>'.join(sorted(stable)[:5]) if stable else 'None',
+        '<br>'.join(sorted(improving)[:5]) if improving else 'None',
+    ]
+    
+    fig = go.Figure(
+        go.Bar(
+            x=categories,
+            y=counts,
+            marker_color=colors,
+            text=[f'{c}' for c in counts],
+            textposition='outside',
+            hovertemplate='<b>%{x}</b><br>Fields: %{y}<extra></extra>',
+        )
+    )
+    
+    fig.update_layout(
+        title='Field Water Risk Status',
+        xaxis_title='Risk Category',
+        yaxis_title='Number of Fields',
+        height=350,
+        showlegend=False,
+        hovermode='closest',
+    )
+    
+    return fig
+
+
+def fig_ne_crop_performance(farm_story: dict) -> Optional[go.Figure]:
+    """
+    Nebraska: Crop performance comparison (Corn vs Soybean in 2025).
+    """
+    if not farm_story or farm_story.get('story_type') != 'ne_soybean_wet':
+        return None
+    
+    corn_ndvi = farm_story.get('corn_ndvi')
+    soy_ndvi = farm_story.get('soy_ndvi')
+    
+    if not corn_ndvi or not soy_ndvi:
+        return None
+    
+    crops = ['Corn', 'Soybean']
+    ndvi_vals = [corn_ndvi, soy_ndvi]
+    colors = ['#4575b4', '#d73027']
+    
+    fig = go.Figure(
+        go.Bar(
+            x=crops,
+            y=ndvi_vals,
+            marker_color=colors,
+            text=[f'{v:.3f}' for v in ndvi_vals],
+            textposition='outside',
+            hovertemplate='<b>%{x}</b><br>NDVI: %{y:.3f}<extra></extra>',
+        )
+    )
+    
+    fig.update_layout(
+        title='2025 Extreme Wet Year: Crop Performance Comparison',
+        xaxis_title='Crop',
+        yaxis_title='NDVI',
+        height=350,
+        showlegend=False,
+        hovermode='closest',
+        yaxis=dict(range=[0, 0.5]),
+    )
+    
+    return fig

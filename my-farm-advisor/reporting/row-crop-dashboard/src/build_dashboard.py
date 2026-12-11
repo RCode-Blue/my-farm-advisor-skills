@@ -41,6 +41,9 @@ from figures import (
     fig_brief_drainage_loss,
     fig_trends_canopy,
     fig_trends_rain,
+    fig_ia_field_drainage_loss,
+    fig_il_field_water_risk,
+    fig_ne_crop_performance,
     _ndvi_year_matrix,
 )
 from brief import build_field_brief
@@ -137,8 +140,14 @@ def build_dashboard(
     # Build the brief before the figures so the map can default to the story
     # variable the headline and actions are about.
     field_brief = None
+    farm_story = None
     if layout in ("brief", "trends"):
         logger.info("Building field brief...")
+        from farm_stories import get_farm_story
+        # Get farm story first to pass to brief builder
+        farm_story = get_farm_story(
+            ctx.grower_slug, ctx, soil_constraints, drainage_profiles, ndvi_data, weather_data
+        )
         field_brief = build_field_brief(
             ctx, soil_constraints, drainage_profiles, ndvi_matrix,
             rotation_data, weather_data, suitability_scores,
@@ -170,8 +179,20 @@ def build_dashboard(
 
     if field_brief is not None:
         if layout == "trends":
-            figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
-            figures_dict["trends_rain"] = fig_trends_rain(field_brief)
+            # Use farm-specific figures if story exists
+            if farm_story:
+                story_type = farm_story.get('story_type')
+                if story_type == 'ia_drainage':
+                    figures_dict["trends_rain"] = fig_ia_field_drainage_loss(farm_story, soil_constraints)
+                elif story_type == 'il_water_management':
+                    figures_dict["trends_rain"] = fig_il_field_water_risk(farm_story)
+                elif story_type == 'ne_soybean_wet':
+                    figures_dict["trends_rain"] = fig_ne_crop_performance(farm_story)
+            else:
+                # Fallback to default figures if no farm story
+                figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
+                figures_dict["trends_rain"] = fig_trends_rain(field_brief)
+            
             if field_brief.get("drainage"):
                 figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
             figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
