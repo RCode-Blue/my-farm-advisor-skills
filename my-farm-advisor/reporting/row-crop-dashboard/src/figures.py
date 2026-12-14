@@ -1899,10 +1899,13 @@ def fig_ne_canopy_stability(farm_story: dict) -> Optional[go.Figure]:
 
 def fig_ne_crop_lag(farm_story: dict) -> Optional[go.Figure]:
     """
-    Nebraska: drought-year crop timing. Corn mean vs each soybean field.
+    Nebraska: 2022 field-level timing divergence (not farm-wide heat stress).
 
-    Makes the 2022 wrinkle honest: corn closed canopy on schedule, ne-r8 and
-    ne-r9 lagged at mid-July, ne-r2 kept pace, and all converged by peak.
+    Shows that the mid-July lag was field-specific: two soybean fields (ne-r8, ne-r9)
+    lagged while one soybean field (ne-r2) stayed on pace and corn averaged 0.890.
+    Heat was farm-wide (14 of 20 days >32°C), so field-level differences (planting date,
+    irrigation, variety, or soil timing) likely drove the divergence. All fields
+    recovered to full canopy by peak.
     """
     if not farm_story or farm_story.get("story_type") != "ne_canopy_stability":
         return None
@@ -1947,6 +1950,7 @@ def fig_ne_crop_lag(farm_story: dict) -> Optional[go.Figure]:
     fig.update_layout(
         showlegend=True,
         legend=dict(orientation="h", y=1.12, x=0, font=dict(size=10)),
+        title="2022: field-specific timing divergence (heat was farm-wide; lag was not)"
     )
     fig.update_xaxes(title="Day of year", range=[150, 300], tickfont=dict(size=10))
     fig.update_yaxes(
@@ -1956,7 +1960,7 @@ def fig_ne_crop_lag(farm_story: dict) -> Optional[go.Figure]:
     n_soy = len(farm_story.get("soy_fields_lag_year") or []) or len(soy)
     fig.add_annotation(
         x=220, y=0.30,
-        text=f"{lag_year}: {n_lagging} of {n_soy} soybean fields lag, then catch up",
+        text=f"2022: field-specific, not farm-wide. {n_lagging} of {n_soy} soybean fields lagged mid-July, then recovered.",
         showarrow=False, font=dict(size=10, color="#8a3b2e"),
     )
     return fig
