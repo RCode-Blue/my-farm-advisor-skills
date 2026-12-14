@@ -444,10 +444,11 @@ def _build_farm_specific_brief(
                     f"Peak canopy is ±{range_pct:.1f}% across "
                     f"{len(peak_values)} years"
                 ),
-                "value": f"NDVI: {peak_lo:.3f}–{peak_hi:.3f}",
+                "value": f"NDVI: <br/>{peak_lo:.3f}–{peak_hi:.3f}",
                 "sub": "",
                 "icon": "leaf",
                 "text": True,
+                "html": True,
             })
 
         # Tile 2: urgency — current heat load against the 2022 precedent
@@ -461,20 +462,21 @@ def _build_farm_specific_brief(
             else "Days >32°C through mid-July"
         )
         if live_heat is not None:
-            heat_value = f"{live_heat['days']} days >32 °C"
+             heat_value = f"Heat load<br/>{live_heat['days']} days >32 °C"
         elif precedent_days is not None:
             heat_value = (
-                f"{precedent_year} had {precedent_days:.0f} days; "
+                 f"Heat load<br/>{precedent_year} had {precedent_days:.0f} days; "
                 "that's the precedent"
             )
         else:
-            heat_value = "Heat data unavailable"
+             heat_value = "Heat load<br/>Data unavailable"
         kpis.append({
             "label": "Current heat load",
             "value": heat_value,
             "sub": heat_sub,
             "icon": "sun",
             "text": True,
+             "html": True,
         })
 
         # Tile 3: timing — the mid-July scouting window (DOY 185–204)
@@ -482,10 +484,11 @@ def _build_farm_specific_brief(
         scout_end = date(2023, 1, 1) + timedelta(days=203)     # DOY 204
         kpis.append({
             "label": f"{scout_start:%B} {scout_start.day}–{scout_end.day}",
-            "value": "Scout window",
+             "value": f"Scout window<br/>July {scout_start.day}–{scout_end.day}",
             "sub": "(tied to crop establishment peak)",
             "icon": "sprout",
             "text": True,
+             "html": True,
         })
 
         # Tile 4: action — fields to prioritise in the walk

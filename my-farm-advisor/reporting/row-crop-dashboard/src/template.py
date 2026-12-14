@@ -3052,7 +3052,7 @@ def _build_trends_html(brief: dict) -> str:
         f"""
             <div class="trend-tile">
                 <span class="trend-icon">{_icon(k.get("icon", "leaf"), 18)}</span>
-                <p class="trend-value{' trend-value--text' if k.get("text") else ''}">{_esc(k["value"])}</p>
+                <p class="trend-value{' trend-value--text' if k.get("text") else ''}">{k["value"] if k.get("html") else _esc(k["value"])}</p>
                 <p class="trend-label">{_esc(k["label"])}</p>
                 <p class="trend-sub">{_esc(k.get("sub", ""))}</p>
             </div>"""
