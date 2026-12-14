@@ -1571,57 +1571,151 @@ def fig_trends_rain(brief: Optional[dict]) -> Optional[go.Figure]:
 # FARM-SPECIFIC FIGURE BUILDERS (IA, IL, NE)
 # ============================================================================
 
-def fig_ia_field_drainage_loss(farm_story: dict, fields_df: pd.DataFrame) -> Optional[go.Figure]:
+IA_TIER_COLORS = {
+    "High": "#c0392b",
+    "Medium": "#d68910",
+    "Monitor": TRENDS_OLIVE,
+    "Benchmark": "#2e7d32",
+}
+
+
+def fig_ia_drainage_share(farm_story: dict) -> Optional[go.Figure]:
     """
-    Iowa: Field drainage loss grid.
-    Sized by NDVI drop magnitude, colored by drainage status.
+    Iowa: poorly drained share by field, sorted, tiered, with a 65% threshold.
+
+    The bar is the SSURGO area share of poorly + very poorly drained classes.
+    Tier colors come from the story builder so the chart matches the actions.
     """
-    if not farm_story or farm_story.get('story_type') != 'ia_drainage':
+    if not farm_story or farm_story.get("story_type") != "ia_drainage":
         return None
-    
-    field_drops = farm_story.get('field_drops', {})
-    drainage_limited = farm_story.get('drainage_limited', set())
-    
-    if not field_drops:
+
+    rows = [
+        row for row in (farm_story.get("fields") or [])
+        if row.get("poor_share") is not None
+    ]
+    if not rows:
         return None
-    
-    # Get field data
-    field_ids = []
-    drops = []
-    drainage_status = []
-    
-    for fid in sorted(field_drops.keys()):
-        drop = field_drops[fid]
-        field_ids.append(fid)
-        drops.append(abs(drop) * 100)  # Convert to percentage
-        is_poor = fid in drainage_limited
-        drainage_status.append('Poorly Drained' if is_poor else 'Well Drained')
-    
-    # Color by drainage
-    colors = ['#d73027' if s == 'Poorly Drained' else '#1a9850' for s in drainage_status]
-    
+
+    # Ascending order keeps the highest share at the top of a horizontal bar.
+    rows = sorted(rows, key=lambda row: row["poor_share"])
+    field_ids = [row["field_id"] for row in rows]
+    values = [row["poor_share"] * 100 for row in rows]
+    colors = [IA_TIER_COLORS.get(row.get("tier"), TRENDS_OLIVE) for row in rows]
+
     fig = go.Figure(
         go.Bar(
-            x=field_ids,
-            y=drops,
+            x=values,
+            y=field_ids,
+            orientation="h",
             marker_color=colors,
-            text=[f'{d:.1f}%' for d in drops],
-            textposition='outside',
-            hovertemplate='<b>%{x}</b><br>Canopy loss: %{y:.1f}%<br>%{customdata}<extra></extra>',
-            customdata=drainage_status,
+            text=[f"{value:.0f}%" for value in values],
+            textposition="outside",
+            cliponaxis=False,
+            hovertemplate="%{y}: %{x:.0f}% poorly drained<extra></extra>",
         )
     )
-    
-    fig.update_layout(
-        title='2024 Canopy Loss by Field (sized by drop, colored by drainage)',
-        xaxis_title='Field',
-        yaxis_title='NDVI Loss (%)',
-        height=350,
-        showlegend=False,
-        hovermode='closest',
+    _trends_layout(fig, max(300, 27 * len(rows) + 40))
+    fig.update_xaxes(
+        range=[0, 100],
+        title="Share of field area (%)",
+        showgrid=True,
+        gridcolor=TRENDS_GRID,
     )
-    
+    fig.update_yaxes(tickfont=dict(size=11))
+    fig.add_vline(x=65, line_dash="dot", line_color="#8a3b2e", line_width=1)
     return fig
+
+
+def fig_ia_rainfall_trend(farm_story: dict) -> Optional[go.Figure]:
+    """Iowa: growing-season rainfall by year, wet years highlighted."""
+    if not farm_story or farm_story.get("story_type") != "ia_drainage":
+        return None
+
+    rows = farm_story.get("rainfall") or []
+    if len(rows) < 2:
+        return None
+
+    rows = sorted(rows, key=lambda row: row["year"])
+    years = [str(row["year"]) for row in rows]
+    values = [row["precip_mm"] for row in rows]
+    colors = [
+        TRENDS_OLIVE_DARK if row.get("highlight") else "#a9b57a"
+        for row in rows
+    ]
+
+    fig = go.Figure(
+        go.Bar(
+            x=years,
+            y=values,
+            marker_color=colors,
+            text=[f"{value:.0f}" for value in values],
+            textposition="outside",
+            cliponaxis=False,
+            hovertemplate="%{x}: %{y:.0f} mm<extra></extra>",
+        )
+    )
+    _trends_layout(fig, 240)
+    fig.update_xaxes(tickfont=dict(size=11))
+    fig.update_yaxes(
+        range=[0, max(values) * 1.25],
+        title="mm",
+        showgrid=True,
+        gridcolor=TRENDS_GRID,
+    )
+    return fig
+
+
+def fig_ia_peak_canopy_2024(farm_story: dict) -> Optional[go.Figure]:
+    """
+    Iowa: 2024 peak canopy by field, corn only.
+
+    Peak canopy is the mean of each 2024 Landsat scene's 95th-percentile NDVI.
+    Same-sensor scenes share overpass dates across fields, so this is a valid
+    within-season comparison; it is screening evidence, not yield.
+    """
+    if not farm_story or farm_story.get("story_type") != "ia_drainage":
+        return None
+
+    peak_year = farm_story.get("peak_year", 2024)
+    rows = [
+        row for row in (farm_story.get("fields") or [])
+        if row.get("crop_2024") == "corn" and row.get("peak_ndvi_2024") is not None
+    ]
+    if len(rows) < 2:
+        return None
+
+    # Descending order keeps the lowest canopy (the scouting priority) at top.
+    rows = sorted(rows, key=lambda row: -row["peak_ndvi_2024"])
+    field_ids = [row["field_id"] for row in rows]
+    values = [row["peak_ndvi_2024"] for row in rows]
+    colors = [IA_TIER_COLORS.get(row.get("tier"), TRENDS_OLIVE) for row in rows]
+
+    fig = go.Figure(
+        go.Bar(
+            x=values,
+            y=field_ids,
+            orientation="h",
+            marker_color=colors,
+            text=[f"{value:.3f}" for value in values],
+            textposition="outside",
+            cliponaxis=False,
+            hovertemplate=(
+                f"%{{y}}: %{{x:.3f}} peak NDVI ({peak_year} corn)<extra></extra>"
+            ),
+        )
+    )
+    _trends_layout(fig, max(260, 27 * len(rows) + 40))
+    lo, hi = min(values), max(values)
+    pad = (hi - lo) * 0.35 or 0.02
+    fig.update_xaxes(
+        range=[max(0, lo - pad), hi + pad],
+        title="Peak NDVI (mean of scene 95th percentile)",
+        showgrid=True,
+        gridcolor=TRENDS_GRID,
+    )
+    fig.update_yaxes(tickfont=dict(size=11))
+    return fig
+
 
 
 def fig_il_field_water_risk(farm_story: dict) -> Optional[go.Figure]:
@@ -1679,42 +1773,145 @@ def fig_il_field_water_risk(farm_story: dict) -> Optional[go.Figure]:
     return fig
 
 
-def fig_ne_crop_performance(farm_story: dict) -> Optional[go.Figure]:
+NE_DROUGHT = "#c0392b"
+NE_MUTED = "#a9b57a"
+NE_CORN = "#4575b4"
+NE_SOY_COLORS = ["#d68910", "#8e44ad", "#16a085", "#2471a3"]
+
+
+def fig_ne_canopy_stability(farm_story: dict) -> Optional[go.Figure]:
     """
-    Nebraska: Crop performance comparison (Corn vs Soybean in 2025).
+    Nebraska: farm-mean canopy trajectory for every season, drought year highlighted.
+
+    Shows the main finding: all seasons converge near the same peak (~0.91 NDVI)
+    even though growing-season rainfall ranged from 366 to 618 mm.
     """
-    if not farm_story or farm_story.get('story_type') != 'ne_soybean_wet':
+    if not farm_story or farm_story.get("story_type") != "ne_canopy_stability":
         return None
-    
-    corn_ndvi = farm_story.get('corn_ndvi')
-    soy_ndvi = farm_story.get('soy_ndvi')
-    
-    if not corn_ndvi or not soy_ndvi:
+    trajectories = farm_story.get("trajectories") or {}
+    if len(trajectories) < 2:
         return None
-    
-    crops = ['Corn', 'Soybean']
-    ndvi_vals = [corn_ndvi, soy_ndvi]
-    colors = ['#4575b4', '#d73027']
-    
-    fig = go.Figure(
-        go.Bar(
-            x=crops,
-            y=ndvi_vals,
-            marker_color=colors,
-            text=[f'{v:.3f}' for v in ndvi_vals],
-            textposition='outside',
-            hovertemplate='<b>%{x}</b><br>NDVI: %{y:.3f}<extra></extra>',
+    lag_year = farm_story.get("lag_year")
+
+    fig = go.Figure()
+    for year in sorted(trajectories):
+        points = sorted(trajectories[year], key=lambda p: p["doy"])
+        if len(points) < 2:
+            continue
+        is_highlight = year == lag_year
+        color = NE_DROUGHT if is_highlight else NE_MUTED
+        fig.add_trace(
+            go.Scatter(
+                x=[p["doy"] for p in points],
+                y=[p["ndvi"] for p in points],
+                mode="lines+markers",
+                name=str(year),
+                line=dict(color=color, width=3.2 if is_highlight else 1.6),
+                marker=dict(size=6 if is_highlight else 3, color=color),
+                hovertemplate=f"{year} · DOY %{{x}}<br>NDVI %{{y:.3f}}<extra></extra>",
+            )
+        )
+
+    # Add heat-window band for the lag year (DOY 185-204, 14 of 20 days >32°C)
+    if lag_year is not None:
+        fig.add_vrect(
+            x0=185, x1=204,
+            fillcolor=NE_DROUGHT, opacity=0.10, line_width=0, layer="below",
+        )
+        fig.add_annotation(
+            x=194.5, y=0.52,
+            text="2022 mid-season heat<br>14 of 20 days >32°C",
+            showarrow=False, xanchor="center", yanchor="middle",
+            font=dict(size=10, color=NE_DROUGHT),
+            align="center",
+        )
+        fig.add_vline(
+            x=193, line_dash="dash", line_color=NE_DROUGHT, line_width=1, opacity=0.6,
+        )
+        fig.add_annotation(
+            x=193, y=0.03, text="Jul 12 overpass",
+            showarrow=False, xanchor="center", yanchor="bottom",
+            font=dict(size=9, color="#55544e"),
+        )
+
+    _trends_layout(fig, 230)
+    fig.update_layout(
+        showlegend=True,
+        legend=dict(orientation="h", y=1.12, x=0, font=dict(size=10)),
+    )
+    fig.update_xaxes(title="Day of year", range=[60, 335], tickfont=dict(size=10))
+    fig.update_yaxes(
+        title="NDVI (scene p95)", range=[0, 1], tickformat=".2f", nticks=5
+    )
+    fig.add_hline(y=0.91, line_dash="dot", line_color="#8a8f6a", line_width=1)
+    fig.add_annotation(
+        x=330, y=0.955, text="peak ≈ 0.91 every season",
+        showarrow=False, xanchor="right",
+        font=dict(size=10, color="#4f6b2a"),
+    )
+    return fig
+
+
+def fig_ne_crop_lag(farm_story: dict) -> Optional[go.Figure]:
+    """
+    Nebraska: drought-year crop timing. Corn mean vs each soybean field.
+
+    Makes the 2022 wrinkle honest: corn closed canopy on schedule, ne-r8 and
+    ne-r9 lagged at mid-July, ne-r2 kept pace, and all converged by peak.
+    """
+    if not farm_story or farm_story.get("story_type") != "ne_canopy_stability":
+        return None
+    corn = farm_story.get("corn_line_lag_year") or []
+    soy = farm_story.get("soy_lines_lag_year") or {}
+    lag_year = farm_story.get("lag_year")
+    if len(corn) < 2 or not soy:
+        return None
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=[p["doy"] for p in corn],
+            y=[p["ndvi"] for p in corn],
+            mode="lines+markers",
+            name="Corn (mean)",
+            line=dict(color=NE_CORN, width=3.2),
+            marker=dict(size=6, color=NE_CORN),
+            hovertemplate="Corn · DOY %{x}<br>NDVI %{y:.3f}<extra></extra>",
         )
     )
-    
+    for index, (field_id, points) in enumerate(sorted(soy.items())):
+        points = sorted(points, key=lambda p: p["doy"])
+        if len(points) < 2:
+            continue
+        color = NE_SOY_COLORS[index % len(NE_SOY_COLORS)]
+        fig.add_trace(
+            go.Scatter(
+                x=[p["doy"] for p in points],
+                y=[p["ndvi"] for p in points],
+                mode="lines+markers",
+                name=f"{field_id} (soy)",
+                line=dict(color=color, width=1.8, dash="dot"),
+                marker=dict(size=5, color=color),
+                hovertemplate=(
+                    f"{field_id} · DOY %{{x}}<br>NDVI %{{y:.3f}}<extra></extra>"
+                ),
+            )
+        )
+
+    _trends_layout(fig, 230)
     fig.update_layout(
-        title='2025 Extreme Wet Year: Crop Performance Comparison',
-        xaxis_title='Crop',
-        yaxis_title='NDVI',
-        height=350,
-        showlegend=False,
-        hovermode='closest',
-        yaxis=dict(range=[0, 0.5]),
+        showlegend=True,
+        legend=dict(orientation="h", y=1.12, x=0, font=dict(size=10)),
     )
-    
+    fig.update_xaxes(title="Day of year", range=[150, 300], tickfont=dict(size=10))
+    fig.update_yaxes(
+        title="NDVI (scene p95)", range=[0, 1], tickformat=".2f", nticks=5
+    )
+    n_lagging = len(farm_story.get("lagging_soy_fields") or [])
+    n_soy = len(farm_story.get("soy_fields_lag_year") or []) or len(soy)
+    fig.add_annotation(
+        x=220, y=0.30,
+        text=f"{lag_year}: {n_lagging} of {n_soy} soybean fields lag, then catch up",
+        showarrow=False, font=dict(size=10, color="#8a3b2e"),
+    )
     return fig

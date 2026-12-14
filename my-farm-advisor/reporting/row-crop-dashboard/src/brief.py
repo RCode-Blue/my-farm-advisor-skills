@@ -182,17 +182,41 @@ def _build_farm_specific_brief(
     suitability_scores: Optional[pd.DataFrame],
     next_season: int,
     today: Optional[date] = None,
+    canopy_variant: str = "rainfall",
 ) -> dict:
     """
     Build brief for farm-specific story (IA drainage, IL water, NE soybean).
     """
     story_type = farm_story.get('story_type')
+    charts = {}
     
     # Common setup
     n_fields = len(fields_df)
     
-    # Note: We don't build NDVI frame here since farm-specific stories use their own NDVI analysis
-    # The stories were already computed with detailed crop-level NDVI data
+    # Build NDVI frame for season chart
+    ndvi_df = _ndvi_frame(ndvi_matrix)
+    
+    # Build season data (year x farm-average NDVI) for the canopy chart
+    season = None
+    if ndvi_df is not None and len(ndvi_df) > 0:
+        years_data = []
+        for year in sorted(ndvi_df.columns):
+            year_values = ndvi_df[year].dropna()
+            if len(year_values) > 0:
+                years_data.append({
+                    "year": int(year),
+                    "ndvi_mean": float(year_values.mean()),
+                    "ndvi_min": float(year_values.min()),
+                    "ndvi_max": float(year_values.max()),
+                })
+        if len(years_data) >= 2:
+            season = {
+                "rows": years_data,
+                "caption": (
+                    "Farm-average Landsat NDVI by season; the shaded band is "
+                    "the lowest-to-highest field."
+                ),
+            }
     
     # Header
     farm_metadata = getattr(ctx, "farm_metadata", {}) or {}
@@ -212,43 +236,112 @@ def _build_farm_specific_brief(
     actions = []
     
     if story_type == 'ia_drainage':
-        # IA: Drainage-canopy correlation
-        wettest_year = farm_story.get('wettest_year')
-        wettest_precip = farm_story.get('wettest_precip')
-        top_losers = farm_story.get('top_losers', [])
-        field_drops = farm_story.get('field_drops', {})
-        
-        # KPI: Wettest year
+        # IA: wet-year shift + farm-wide drainage constraint
+        rainfall = farm_story.get('rainfall') or []
+        rain_by_year = {int(r['year']): r['precip_mm'] for r in rainfall}
+        wet_years = farm_story.get('wet_years') or []
+        peak_year = farm_story.get('peak_year')
+        worst = farm_story.get('worst_field') or {}
+        priority = farm_story.get('priority_fields') or []
+        scout = farm_story.get('scout_fields') or []
+        benchmark = farm_story.get('benchmark_field')
+
+        # KPI: wettest year rainfall
+        if rain_by_year:
+            wettest_year = max(rain_by_year, key=rain_by_year.get)
+            kpis.append({
+                "label": f"{wettest_year} rainfall",
+                "value": f"{rain_by_year[wettest_year]:.0f} mm",
+                "sub": "Wettest of five seasons",
+                "icon": "droplet",
+            })
+
+        # KPI: wet-year shift
         kpis.append({
-            "label": f"{wettest_year} rainfall",
-            "value": f"{wettest_precip:.0f} mm",
-            "sub": f"Wettest on record",
+            "label": "Wet-year shift",
+            "value": f"+{farm_story.get('shift_mm', 0):.0f} mm",
+            "sub": (
+                f"{farm_story.get('wet_label')} avg "
+                f"{farm_story.get('wet_avg', 0):.0f} vs "
+                f"{farm_story.get('prior_label')} avg "
+                f"{farm_story.get('prior_avg', 0):.0f} mm"
+            ),
             "icon": "droplet",
         })
-        
-        # KPI: Top losers
-        if top_losers and field_drops:
-            avg_loss = np.mean([field_drops[fid] for fid in top_losers])
+
+        # KPI: drainage constraint
+        kpis.append({
+            "label": "Drainage constraint",
+            "value": f"{farm_story.get('n_constrained')} of {farm_story.get('n_fields')}",
+            "sub": "Fields dominated by poorly drained soil",
+            "icon": "layers",
+        })
+
+        # KPI: worst field
+        if worst:
             kpis.append({
-                "label": f"Canopy loss {wettest_year}",
-                "value": f"{abs(avg_loss)*100:.1f}%",
-                "sub": f"In {', '.join(top_losers[:2])}",
-                "icon": "leaf",
+                "label": "Worst field",
+                "value": f"{worst.get('poor_share', 0) * 100:.0f}%",
+                "sub": f"{worst.get('field_id')} poorly drained share",
+                "icon": "alert",
             })
-        
-        # Action: Check drainage on top losers
-        if top_losers:
+
+        # Action: priority drainage inspection
+        if priority:
             actions.append({
                 "icon": "droplet",
-                "title": f"Inspect drainage on {_join(top_losers)}",
-                "why": f"Poorest-drained fields with biggest {wettest_year} canopy losses",
+                "title": f"Walk tile lines on {_join(priority)}",
+                "why": "65–80% poorly drained soil; inspect before the next wet spring",
                 "priority": "High",
             })
-        
+
+        # Action: scout lowest-canopy fields
+        if scout:
+            actions.append({
+                "icon": "leaf",
+                "title": f"Scout {_join(scout)} first in wet springs",
+                "why": (
+                    f"Lowest {peak_year} corn canopy among fields below the "
+                    "65% drainage threshold"
+                ),
+                "priority": "Medium",
+            })
+
+        # Action: benchmark the well-drained field
+        if benchmark:
+            actions.append({
+                "icon": "sprout",
+                "title": f"Benchmark against {benchmark}",
+                "why": f"Only well-drained field and best {peak_year} corn canopy",
+                "priority": "Low",
+            })
+
         # Map story: show drainage
         story = dict(DRAINAGE_STORY)
         story["caption"] = "Darker = more poorly or very poorly drained soil."
-        
+
+        charts = {
+            "card_title": "Wet years + drainage",
+            "canopy_title": "Poorly drained share by field (dashed line = 65%)",
+            "canopy_note": (
+                "Red = 65% or more poorly drained (priority); amber = lowest "
+                "2024 corn canopy below 65%; green = benchmark (only "
+                "well-drained field)."
+            ),
+            "bars_title": (
+                f"{peak_year} peak canopy by field (corn)"
+                if canopy_variant == "peak2024"
+                else "Growing-season rainfall (mm)"
+            ),
+            "bars_note": (
+                f"{peak_year} corn only; Landsat overpass dates match across "
+                "fields. Screening evidence, not yield."
+                if canopy_variant == "peak2024"
+                else "Farm-wide NASA POWER total (one value for all fields); "
+                "darker bars are the two wettest years."
+            ),
+        }
+
     elif story_type == 'il_water_management':
         # IL: High-AWC + poor drainage in drying trend
         early_rain = farm_story.get('early_rain_avg')
@@ -276,6 +369,27 @@ def _build_farm_specific_brief(
                 "icon": "alert-triangle",
             })
         
+        # KPI: Max AWC in declining fields
+        if field_awc:
+            max_awc = max([field_awc.get(f, 0) for f in declining_fields]) if declining_fields else 0
+            if max_awc > 0:
+                kpis.append({
+                    "label": "Max water capacity",
+                    "value": f"{max_awc:.0f} cm",
+                    "sub": "High-AWC fields declining despite capacity",
+                    "icon": "water",
+                })
+        
+        # KPI: Avg annual decline rate
+        if declining_fields and field_trend:
+            avg_rate = np.mean([abs(field_trend.get(f, 0)) for f in declining_fields])
+            kpis.append({
+                "label": "Avg decline rate",
+                "value": f"{avg_rate*100:.1f}%",
+                "sub": "Per year, in high-risk fields",
+                "icon": "trending-down",
+            })
+        
         # Actions: Inspect top 2 worst, monitor next tier
         top_declining = sorted(declining_fields, key=lambda f: field_trend.get(f, 0))[:2]
         next_tier = sorted(declining_fields, key=lambda f: field_trend.get(f, 0))[2:5]
@@ -300,48 +414,148 @@ def _build_farm_specific_brief(
         story = dict(DRAINAGE_STORY)
         story["caption"] = "Darker = more poorly drained soil. High water-holding + poor drainage = stress in drying years."
         
-    elif story_type == 'ne_soybean_wet':
-        # NE: Soybean wet sensitivity
-        wettest_year = farm_story.get('wettest_year')
-        wettest_precip = farm_story.get('wettest_precip')
-        corn_ndvi = farm_story.get('corn_ndvi')
-        soy_ndvi = farm_story.get('soy_ndvi')
-        soy_loss_pct = farm_story.get('soy_loss_pct', 0)
-        soy_fields = farm_story.get('soy_fields', [])
-        
-        # KPI: Wettest year
-        kpis.append({
-            "label": f"{wettest_year} rainfall",
-            "value": f"{wettest_precip:.0f} mm",
-            "sub": f"Record high",
-            "icon": "droplet",
-        })
-        
-        # KPI: Soybean loss
-        kpis.append({
-            "label": f"Soybean underperformance",
-            "value": f"{soy_loss_pct:.1f}%",
-            "sub": f"vs corn in extreme wet year",
-            "icon": "leaf",
-        })
-        
-        # Action: Rotation planning
-        if soy_fields:
+    elif story_type == 'ne_canopy_stability':
+        # NE: peak-canopy stability through drought + 2022 soybean timing wrinkle
+        peak_by_year = farm_story.get('peak_by_year') or {}
+        spread_by_year = farm_story.get('peak_spread_by_year') or {}
+        rain = farm_story.get('rain_by_year') or {}
+        heat = farm_story.get('heat_by_year') or {}
+        driest = farm_story.get('driest_year')
+        wettest = farm_story.get('wettest_year')
+        lag_year = farm_story.get('lag_year')
+        lagging = farm_story.get('lagging_soy_fields') or []
+        soy_fields = farm_story.get('soy_fields_lag_year') or []
+        soy_field_mid = farm_story.get('soy_field_mid') or {}
+        cover_fields = farm_story.get('cover_fields') or []
+        cover_years = farm_story.get('cover_years') or []
+        n_fields_story = farm_story.get('n_fields') or n_fields
+
+        peak_values = [v for v in peak_by_year.values() if v is not None]
+        peak_lo = min(peak_values) if peak_values else None
+        peak_hi = max(peak_values) if peak_values else None
+        max_spread = max(spread_by_year.values()) if spread_by_year else None
+
+        # KPI 1: peak canopy range across seasons
+        if peak_lo is not None:
+            kpis.append({
+                "label": "Peak canopy (NDVI)",
+                "value": f"{peak_lo:.2f}–{peak_hi:.2f}",
+                "sub": f"all {len(peak_values)} seasons",
+                "icon": "leaf",
+            })
+
+        # KPI 2: driest growing season with heat note
+        if driest is not None and rain:
+            driest_rain = rain.get(driest, 0)
+            wettest_rain = rain.get(wettest, 0) if wettest is not None else None
+            heat_days = heat.get(driest)
+            if wettest_rain:
+                pct = (wettest_rain - driest_rain) / wettest_rain * 100
+                sub = f"{pct:.0f}% below {wettest} ({wettest_rain:.0f} mm)"
+            else:
+                sub = "driest of five seasons"
+            if heat_days is not None:
+                sub += f"; {heat_days:.0f} days >32°C"
+            kpis.append({
+                "label": f"{driest} growing-season rain",
+                "value": f"{driest_rain:.0f} mm",
+                "sub": sub,
+                "icon": "droplet",
+            })
+
+        # KPI 3: field spread at peak
+        if max_spread is not None:
+            kpis.append({
+                "label": "Field spread at peak",
+                "value": f"≤ {max_spread:.2f}",
+                "sub": f"NDVI range across {n_fields_story} fields, every season",
+                "icon": "layers",
+            })
+
+        # KPI 4: drought-year soybean timing
+        if lag_year is not None and soy_fields:
+            kpis.append({
+                "label": f"{lag_year} soybean timing",
+                "value": f"{len(lagging)} of {len(soy_fields)}",
+                "sub": "soybean fields behind at mid-July",
+                "icon": "alert-triangle",
+            })
+
+        # Action 1: scout soybean establishment in hot springs (testable heuristic)
+        if lag_year is not None and lagging:
+            lag_values = [
+                soy_field_mid.get(f) for f in lagging
+                if soy_field_mid.get(f) is not None
+            ]
+            value_text = ""
+            if lag_values:
+                value_text = (
+                    f" (mid-July NDVI {min(lag_values):.2f}–{max(lag_values):.2f})"
+                )
             actions.append({
-                "icon": "sprout",
-                "title": f"Plan 2026 rotation: avoid soybean on {_join(soy_fields[:3])}",
-                "why": f"Soybean vulnerable to wetness; {soy_loss_pct:.1f}% loss in {wettest_year} extreme rain",
+                "icon": "eye",
+                "title": "In hot springs, scout soybean establishment first",
+                "why": (
+                    f"{value_text.lstrip(' ()') + '; ' if value_text else ''}"
+                    f"{len(lagging)} of {len(soy_fields)} soybean fields lagged at mid-July {lag_year}. "
+                    "Record planting dates and yield to validate the pattern."
+                ),
                 "priority": "High",
             })
-        
-        # Action: Opportunity
+
+        # Action 2: don't rank fields on peak NDVI
+        if peak_lo is not None:
+            actions.append({
+                "icon": "leaf",
+                "title": "Don't rank fields on peak NDVI",
+                "why": (
+                    f"All {n_fields_story} fields reached {peak_lo:.2f}–{peak_hi:.2f}; "
+                    "peak NDVI saturates, so use it to confirm canopy, not to "
+                    "compare yield."
+                ),
+                "priority": "Medium",
+            })
+
+        # Action 3: capture the missing records
         actions.append({
-            "icon": "corn",
-            "title": "Increase corn acreage if rotation allows",
-            "why": f"Corn stable at {corn_ndvi:.3f} NDVI even in record wet year; reliable in all conditions",
-            "priority": "Low",
+            "icon": "clipboard",
+            "title": "Record planting dates and per-field yield",
+            "why": (
+                "The data has no yield or planting records; these are needed to "
+                f"explain the {lag_year} soybean lag and turn canopy into decisions."
+            ),
+            "priority": "Medium",
         })
-        
+
+        # Action 4 (bonus): ground-truth early cover
+        if cover_fields:
+            years_text = ", ".join(str(y) for y in cover_years)
+            actions.append({
+                "icon": "sprout",
+                "title": f"Ground-truth early cover on {_join(cover_fields)}",
+                "why": (
+                    f"Whole-field early green-up in {years_text} is consistent with "
+                    "a cover crop; confirm and record it."
+                ),
+                "priority": "Low",
+            })
+
+        charts = {
+            "card_title": "Canopy stability + temperature timing",
+            "canopy_title": "Farm canopy by season (NDVI, scene p95)",
+            "canopy_note": (
+                "Band marks the 2022 heat window (DOY 185–204, 14 of 20 days >32°C, the only farm-wide "
+                "correlate with the mid-season soybean lag). Each line is the farm mean of field-clipped "
+                "Landsat p95 NDVI on shared overpass dates. NDVI saturates at peak."
+            ),
+            "bars_title": f"{lag_year} (hottest year): corn vs soybean canopy",
+            "bars_note": (
+                "Corn closed canopy on schedule; two of three soybean fields "
+                "lagged mid-season then caught up. Single-season view; NDVI "
+                "saturates at peak."
+            ),
+        }
+
         # Map story: show suitability (all well-drained, so not drainage-focused)
         story = {
             "key": "suitability",
@@ -398,10 +612,12 @@ def _build_farm_specific_brief(
         "subtitle": " · ".join(subtitle_parts),
         "warning": None,
         "headline": headline,
+        "subhead": farm_story.get("subhead"),
         "story": story,
         "kpis": kpis,
-        "season": None,
+        "season": season,
         "drainage": None,
+        "charts": charts,
         "actions": actions,
         "actions_title": f"What to do before {next_season}",
         "sources": (
@@ -423,6 +639,8 @@ def build_field_brief(
     suitability_scores: Optional[pd.DataFrame] = None,
     ndvi_data: Optional[dict] = None,
     today: Optional[date] = None,
+    farm_story: Optional[dict] = None,
+    canopy_variant: str = "rainfall",
 ) -> Optional[dict]:
     """
     Build the grower-facing brief.
@@ -461,15 +679,18 @@ def build_field_brief(
     ]
 
     # ----- Try farm-specific story builder (IA, IL, NE) -----
-    # Pass ndvi_data (which has by_crop structure) to farm story builders
-    farm_story = get_farm_story(
-        ctx.grower_slug, ctx, fields_df, drainage_profiles, ndvi_data, weather_data
-    )
+    # Pass ndvi_data (which has by_crop structure) to farm story builders.
+    # Callers may pass a pre-computed story so raster peaks are read once.
+    if farm_story is None:
+        farm_story = get_farm_story(
+            ctx.grower_slug, ctx, fields_df, drainage_profiles, ndvi_data, weather_data
+        )
     if farm_story is not None:
         # Farm-specific story applies; build specialized brief
         return _build_farm_specific_brief(
-            farm_story, ctx, fields_df, drainage_profiles, ndvi_matrix, 
-            rotation_data, weather_data, suitability_scores, next_season
+            farm_story, ctx, fields_df, drainage_profiles, ndvi_matrix,
+            rotation_data, weather_data, suitability_scores, next_season,
+            canopy_variant=canopy_variant,
         )
 
     # ----- Season evidence -----

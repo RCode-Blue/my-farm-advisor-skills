@@ -41,9 +41,12 @@ from figures import (
     fig_brief_drainage_loss,
     fig_trends_canopy,
     fig_trends_rain,
-    fig_ia_field_drainage_loss,
+    fig_ia_drainage_share,
+    fig_ia_rainfall_trend,
+    fig_ia_peak_canopy_2024,
     fig_il_field_water_risk,
-    fig_ne_crop_performance,
+    fig_ne_canopy_stability,
+    fig_ne_crop_lag,
     _ndvi_year_matrix,
 )
 from brief import build_field_brief
@@ -58,6 +61,7 @@ def build_dashboard(
     data_root: Path,
     output_path: Path = None,
     layout: str = "trends",
+    canopy_variant: str = "rainfall",
 ) -> Path:
     """
     Build and export dashboard HTML for a grower.
@@ -70,6 +74,8 @@ def build_dashboard(
             "brief" (previous brief variant), or "standard" (detail-first
             analyst view); the grower layouts put the existing sections in a
             collapsible appendix
+        canopy_variant: Iowa prototype switch for the secondary chart;
+            "rainfall" (default, IL/NE unaffected) or "peak2024"
 
     Returns:
         Path to output HTML file
@@ -141,17 +147,31 @@ def build_dashboard(
     # variable the headline and actions are about.
     field_brief = None
     farm_story = None
+    effective_variant = canopy_variant
     if layout in ("brief", "trends"):
         logger.info("Building field brief...")
         from farm_stories import get_farm_story
-        # Get farm story first to pass to brief builder
+        # Get farm story first to pass to brief builder (reads rasters once).
         farm_story = get_farm_story(
             ctx.grower_slug, ctx, soil_constraints, drainage_profiles, ndvi_data, weather_data
         )
+        # Fall back to rainfall when peak-canopy evidence is unavailable.
+        if (
+            canopy_variant == "peak2024"
+            and farm_story
+            and farm_story.get("story_type") == "ia_drainage"
+            and not any(
+                row.get("crop_2024") == "corn" and row.get("peak_ndvi_2024") is not None
+                for row in farm_story.get("fields", [])
+            )
+        ):
+            effective_variant = "rainfall"
         field_brief = build_field_brief(
             ctx, soil_constraints, drainage_profiles, ndvi_matrix,
             rotation_data, weather_data, suitability_scores,
             ndvi_data=ndvi_data,
+            farm_story=farm_story,
+            canopy_variant=effective_variant,
         )
         if field_brief is None:
             logger.warning("Field brief unavailable; falling back to standard layout")
@@ -179,20 +199,29 @@ def build_dashboard(
 
     if field_brief is not None:
         if layout == "trends":
-            # Use farm-specific figures if story exists
-            if farm_story:
-                story_type = farm_story.get('story_type')
-                if story_type == 'ia_drainage':
-                    figures_dict["trends_rain"] = fig_ia_field_drainage_loss(farm_story, soil_constraints)
-                elif story_type == 'il_water_management':
-                    figures_dict["trends_rain"] = fig_il_field_water_risk(farm_story)
-                elif story_type == 'ne_soybean_wet':
-                    figures_dict["trends_rain"] = fig_ne_crop_performance(farm_story)
+            story_type = (farm_story or {}).get("story_type")
+            if story_type == "ia_drainage":
+                # Main visual: drainage constraint by field.
+                figures_dict["trends_canopy"] = fig_ia_drainage_share(farm_story)
+                # Secondary: prototype variant (rainfall or 2024 peak canopy).
+                if effective_variant == "peak2024":
+                    figures_dict["trends_rain"] = fig_ia_peak_canopy_2024(farm_story)
+                else:
+                    figures_dict["trends_rain"] = fig_ia_rainfall_trend(farm_story)
             else:
-                # Fallback to default figures if no farm story
-                figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
-                figures_dict["trends_rain"] = fig_trends_rain(field_brief)
-            
+                if story_type == "ne_canopy_stability":
+                    # Main visual: multi-year canopy stability, drought highlighted.
+                    # Secondary: drought-year corn vs soybean timing.
+                    figures_dict["trends_canopy"] = fig_ne_canopy_stability(farm_story)
+                    figures_dict["trends_rain"] = fig_ne_crop_lag(farm_story)
+                else:
+                    # Always show canopy trend for IL (season data is present).
+                    figures_dict["trends_canopy"] = fig_trends_canopy(field_brief)
+                    if story_type == "il_water_management":
+                        figures_dict["trends_rain"] = fig_il_field_water_risk(farm_story)
+                    else:
+                        figures_dict["trends_rain"] = fig_trends_rain(field_brief)
+
             if field_brief.get("drainage"):
                 figures_dict["brief_drainage_loss"] = fig_brief_drainage_loss(field_brief)
             figures_dict["brief_drainage_mix"] = fig_brief_drainage_mix(field_brief)
@@ -282,6 +311,13 @@ Examples:
              "(previous brief variant), or 'standard' (detail-first view)",
     )
     parser.add_argument(
+        "--canopy-variant",
+        choices=["rainfall", "peak2024"],
+        default="rainfall",
+        help="Iowa prototype switch for the secondary chart: 'rainfall' "
+             "(default) or 'peak2024'. Ignored for other growers.",
+    )
+    parser.add_argument(
         "-v", "--verbose",
         action="store_true",
         help="Enable verbose logging",
@@ -312,7 +348,8 @@ Examples:
 
     try:
         output_file = build_dashboard(
-            args.grower, data_root, output_path, layout=args.layout
+            args.grower, data_root, output_path,
+            layout=args.layout, canopy_variant=args.canopy_variant,
         )
         print(f"\n✓ Success! Dashboard exported to:\n  {output_file}")
         sys.exit(0)

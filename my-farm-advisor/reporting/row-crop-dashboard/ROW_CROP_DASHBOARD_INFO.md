@@ -100,9 +100,46 @@ Auto-generated interpretation explains:
 - **Weather is context-only:** In the demo data, weather is uniform across all fields (same lat/lon cell), so precipitation, GDD, and temperature are shown as farm-level context, not field-level risk drivers.
 - **Drainage ordinal:** Drainage class (Well → Somewhat poorly → Poorly) is derived from SSURGO soil survey. It may differ from field observations; local knowledge overrides.
 
+### Iowa demo interpretation
+
+The Iowa grower brief tells a wet-year and drainage story:
+
+- 2024 and 2025 were the two wettest seasons (826 and 725 mm) versus a ~515 mm average for 2021–2023.
+- Nine of ten fields are dominated by poorly drained SSURGO components; poor-drained share ranges from 37% (ia-r1-1, the only well-drained field) to 80% (ia-r1-2).
+- Weather is farm-wide (NASA POWER returns one value for all fields), so it cannot explain field-to-field differences.
+- Within 2024, Landsat overpass dates match across fields, so a corn-only peak-canopy ranking is a valid screening comparison (ia-r1-20 lowest at 0.581; ia-r1-1 highest at 0.635).
+
+The brief does **not** claim year-over-year canopy loss. Every field swapped crop between 2023 and 2024, and scene counts and date windows differ by year, so cross-year NDVI change measures rotation and compositing rather than wetness. There is no yield, harvest, as-applied, or profit data for this grower, so the dashboard makes no economic claims.
+
 ## AI Usage
 
-This dashboard was built by Claude (Anthropic) with user direction. All data sources and logic are cited. No proprietary AI models are embedded; all figures are deterministic from input tables.
+This dashboard was built with an AI coding assistant in OpenCode under user direction. The Iowa rework used DeepSeek V4.1 Flash Free; earlier scaffolding used Claude. All figures are deterministic from input tables and rasters; no generative model runs inside the dashboard.
+
+**What the assistant did**
+
+- Wrote and refactored the Python pipeline (`data_loader.py`, `figures.py`, `brief.py`, `farm_stories.py`, `build_dashboard.py`, `template.py`).
+- Ran a read-only data audit of the Iowa farm: field geometry, weather provenance, SSURGO drainage composition, rotation history, and per-scene NDVI.
+- Iterated on figures and layout, including a side-by-side prototype for the secondary chart.
+- Drafted documentation and this AI usage record.
+- Ran verification: `py_compile`, `validate.sh`, numeric cross-checks against source CSVs and rasters, and rendered screenshots of both variants.
+
+**Claims reviewed and rejected**
+
+- **Cross-year canopy decline:** rejected. All fields rotated between 2023 and 2024, so the apparent drop is a rotation artifact.
+- **Composite NDVI slide (0.48 → 0.31):** rejected. Scene counts and date windows differ by year (5–16 scenes, March–November).
+- **“Wet 2024 canopy loss” on poorly drained fields:** rejected. 2024 peak canopy is not low for those fields; ia-r1-2 had its highest year.
+- **Per-field weather differences:** rejected. All ten fields share numerically identical NASA POWER records.
+
+**What was kept**
+
+- Rainfall totals and the wet-year shift (826 / 725 mm vs ~515 mm).
+- SSURGO poorly drained share and dominant drainage class per field.
+- A same-year, same-sensor 2024 corn peak-canopy ranking, labelled as screening evidence.
+
+**Human role**
+
+The user set the scope (Iowa only), approved the replacement story, chose the evaluation format, and is responsible for the final selection and submission. The assistant did not acquire new data, invent values, or make yield or economic claims.
+
 
 ## Scope: US-Focused, Future AU Expansion
 

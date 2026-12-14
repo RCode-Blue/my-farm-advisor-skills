@@ -935,6 +935,13 @@ def render_html(
             line-height: 1.35;
             margin-top: 6px !important;
         }
+        .trends-subhead {
+            font-size: 15px;
+            line-height: 1.4;
+            color: var(--brief-ink-2);
+            margin-top: 8px !important;
+            max-width: 62ch;
+        }
         .trends-card-title { font-size: 17px; font-weight: 600; margin-bottom: 8px !important; }
         .trends-grid {
             display: grid;
@@ -943,6 +950,12 @@ def render_html(
             align-items: stretch;
         }
         .trends-chart-title { font-size: 12px; font-weight: 600; color: var(--brief-ink-2); }
+        .trends-chart-note {
+            font-size: 10.5px;
+            color: var(--brief-ink-3);
+            margin-top: 4px !important;
+            line-height: 1.35;
+        }
         .trends-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         .trend-tile {
             position: relative;
@@ -952,10 +965,11 @@ def render_html(
         }
         .trend-icon { position: absolute; top: 8px; right: 8px; color: #6b7f3a; }
         .trend-value {
-            font-size: 26px;
+            font-size: 23px;
             font-weight: 600;
             line-height: 1.1;
             font-variant-numeric: tabular-nums;
+            white-space: nowrap;
             margin-top: 2px !important;
         }
         .trend-label { font-size: 12px; font-weight: 500; margin-top: 2px !important; }
@@ -1857,10 +1871,13 @@ def render_html(
                     <div class="figure-card-body">
                         <div id="fig-ndvi" class="figure-container"></div>
                         <small class="text-muted">
-                            Field-by-year vegetation index showing crop-adjusted means.
+                            Field-by-year vegetation index of growing-season composite
+                            means (not crop-adjusted).
                             Low NDVI or high variability may indicate stress or management
                             differences. Corn/Soybean season counts vary by field; fewer than
-                            three seasons is low-confidence.
+                            three seasons is low-confidence. Cross-year change also reflects
+                            crop rotation and differing scene counts and dates, so compare
+                            fields within one season rather than across years.
                         </small>
                     </div>
                 </div>
@@ -3006,6 +3023,18 @@ def _plant_svg() -> str:
 
 def _build_trends_html(brief: dict) -> str:
     """Grower brief: canopy line, 2x2 KPI tiles, rainfall bars, actions."""
+    charts = brief.get("charts") or {}
+    card_title = charts.get("card_title", "Trends + KPIs")
+    canopy_title = charts.get("canopy_title", "Farm canopy (NDVI) by season")
+    bars_title = charts.get("bars_title", "Growing-season rainfall (mm)")
+    canopy_note = charts.get("canopy_note")
+    bars_note = charts.get("bars_note")
+    canopy_note_html = (
+        f'<p class="trends-chart-note">{_esc(canopy_note)}</p>' if canopy_note else ""
+    )
+    bars_note_html = (
+        f'<p class="trends-chart-note">{_esc(bars_note)}</p>' if bars_note else ""
+    )
     warning_html = ""
     if brief.get("warning"):
         warning_html = (
@@ -3037,20 +3066,23 @@ def _build_trends_html(brief: dict) -> str:
         <div class="trends-card trends-headline-card">
             <p class="trends-eyebrow">What the last five seasons show</p>
             <p class="trends-headline">{_esc(brief["headline"])}</p>
+            {f'<p class="trends-subhead">{_esc(brief["subhead"])}</p>' if brief.get("subhead") else ''}
         </div>
         <div class="trends-card">
-            <p class="trends-card-title">Trends + KPIs</p>
+            <p class="trends-card-title">{_esc(card_title)}</p>
             <div class="trends-grid">
                 <div class="trends-chart">
-                    <p class="trends-chart-title">Farm canopy (NDVI) by season</p>
+                    <p class="trends-chart-title">{_esc(canopy_title)}</p>
                     <div id="fig-trends-canopy" class="figure-container" style="min-height:210px;"></div>
+                    {canopy_note_html}
                 </div>
                 <div class="trends-tiles">{kpis}</div>
             </div>
             <div class="trends-bars">
                 <div class="trends-chart">
-                    <p class="trends-chart-title">Growing-season rainfall (mm)</p>
+                    <p class="trends-chart-title">{_esc(bars_title)}</p>
                     <div id="fig-trends-rain" class="figure-container" style="min-height:230px;"></div>
+                    {bars_note_html}
                 </div>
                 <div class="trends-plant">{_plant_svg()}</div>
             </div>

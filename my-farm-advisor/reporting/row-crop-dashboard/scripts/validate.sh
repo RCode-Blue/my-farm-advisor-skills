@@ -213,6 +213,7 @@ brief = build_field_brief(
     ctx, compute_soil_constraints(ctx.fields, soil), profiles,
     _ndvi_year_matrix(ctx, load_ndvi(ctx)), rotation, load_weather(ctx),
     suit_scores,
+    ndvi_data=load_ndvi(ctx),
 )
 if brief is None or not brief.get("headline"):
     print("✗ Field brief missing")
@@ -225,7 +226,11 @@ for action in brief["actions"]:
     if missing or action.get("priority") not in ("High", "Medium", "Low"):
         print(f"✗ Action {action.get('rank')} missing {missing} or bad priority")
         sys.exit(1)
-for fn in (fig_brief_season, fig_brief_drainage_mix, fig_brief_drainage_loss):
+figure_fns = [fig_brief_season]
+if brief.get("drainage"):
+    figure_fns.append(fig_brief_drainage_mix)
+    figure_fns.append(fig_brief_drainage_loss)
+for fn in figure_fns:
     fig = fn(brief)
     if fig is None or 'http' in fig.to_json().lower():
         print(f"✗ {fn.__name__} missing or contains URLs")
@@ -238,7 +243,12 @@ if banned:
 print(f"✓ Brief: \"{brief['headline']}\" | {len(brief['kpis'])} KPIs, {len(brief['actions'])} actions, 3 figures")
 
 # Default grower layout: Trends + KPIs, checked on every demo grower
-from figures import fig_trends_canopy, fig_trends_rain
+from figures import (
+    fig_trends_canopy, fig_trends_rain,
+    fig_ia_drainage_share, fig_ia_rainfall_trend,
+    fig_il_field_water_risk, fig_ne_canopy_stability, fig_ne_crop_lag,
+)
+from farm_stories import get_farm_story
 from template import _build_trends_html
 
 print(f"{'='*60}\nGROWER LAYOUT (trends, all growers)\n{'='*60}")
@@ -249,11 +259,17 @@ for grower in test_growers:
     gsoil = apply_drainage_profiles(load_soil(gctx), gprofiles)
     grotation = load_rotation(gctx)
     gsuit = compute_suitability_index(gctx.fields, gsoil, grotation)
+    gndvi = load_ndvi(gctx)
+    gweather = load_weather(gctx)
+    gconstraints = compute_soil_constraints(gctx.fields, gsoil)
     gbrief = build_field_brief(
-        gctx, compute_soil_constraints(gctx.fields, gsoil), gprofiles,
-        _ndvi_year_matrix(gctx, load_ndvi(gctx)), grotation, load_weather(gctx),
+        gctx, gconstraints, gprofiles,
+        _ndvi_year_matrix(gctx, gndvi), grotation, gweather,
         gsuit,
+        ndvi_data=gndvi,
     )
+    gstory = get_farm_story(grower, gctx, gconstraints, gprofiles, gndvi, gweather)
+    gtype = (gstory or {}).get("story_type")
     if gbrief is None or not gbrief.get("headline"):
         print(f"✗ {grower}: grower brief missing")
         sys.exit(1)
@@ -282,11 +298,31 @@ for grower in test_growers:
     if banned:
         print(f"✗ {grower}: trends layout contains {banned}")
         sys.exit(1)
-    figure_fns = [fig_trends_canopy, fig_trends_rain, fig_brief_drainage_mix]
+    if gtype == "ia_drainage":
+        figure_fns = [
+            (fig_ia_drainage_share, gstory),
+            (fig_ia_rainfall_trend, gstory),
+        ]
+    elif gtype == "ne_canopy_stability":
+        figure_fns = [
+            (fig_ne_canopy_stability, gstory),
+            (fig_ne_crop_lag, gstory),
+        ]
+    elif gtype == "il_water_management":
+        figure_fns = [
+            (fig_trends_canopy, gbrief),
+            (fig_il_field_water_risk, gstory),
+        ]
+    else:
+        figure_fns = [
+            (fig_trends_canopy, gbrief),
+            (fig_trends_rain, gbrief),
+        ]
     if gbrief.get("drainage"):
-        figure_fns.append(fig_brief_drainage_loss)
-    for fn in figure_fns:
-        fig = fn(gbrief)
+        figure_fns.append((fig_brief_drainage_mix, gbrief))
+        figure_fns.append((fig_brief_drainage_loss, gbrief))
+    for fn, arg in figure_fns:
+        fig = fn(arg)
         if fig is None or 'http' in fig.to_json().lower():
             print(f"✗ {grower}: {fn.__name__} missing or contains URLs")
             sys.exit(1)

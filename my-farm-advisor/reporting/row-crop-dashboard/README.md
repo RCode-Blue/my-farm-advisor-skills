@@ -59,13 +59,67 @@ Exported dashboards are **fully self-contained** (no network required):
 
 ---
 
+## Iowa Demo — Wet-Year + Drainage Story
+
+The Iowa grower brief is a verified example of the grower-level dashboard. It answers one
+question in about 15 seconds: **are the fields exposed to the recent wet years, and where
+should drainage work start?**
+
+- **Headline:** “9 of 10 fields sit on poorly drained soils — and 2024–25 were your wettest
+  years on record (826 and 725 mm vs ~515 mm before).”
+- **KPIs:** 826 mm (2024) · +260 mm wet-year shift · 9 of 10 drainage-constrained · 80%
+  worst field (ia-r1-2).
+- **Main chart:** poorly drained share by field, sorted, with a 65% priority line.
+- **Actions:** walk tile lines on ia-r1-2, ia-r1-20, ia-r1-4; scout ia-r1-21 and ia-r1-5
+  first in wet springs; benchmark against ia-r1-1.
+- **Detail:** per-field soil, NDVI, climate, map, and methods in the appendix.
+
+The brief deliberately does **not** claim year-over-year canopy loss. Every field swapped
+crop between 2023 and 2024 and scene windows differ by year, so cross-year NDVI change
+measures rotation and compositing, not wetness.
+
+### Build it
+
+```bash
+cd my-farm-advisor/reporting/row-crop-dashboard
+
+# Default: rainfall as the secondary chart
+python3 src/build_dashboard.py \
+  --grower ia-grower \
+  --data-root /home/coder/my-farm-advisor-runtime \
+  --out /tmp/iowa/dashboard.html
+
+# Prototype switch: 2024 peak canopy (corn only) as the secondary chart
+python3 src/build_dashboard.py \
+  --grower ia-grower \
+  --data-root /home/coder/my-farm-advisor-runtime \
+  --canopy-variant peak2024 \
+  --out /tmp/iowa/dashboard-peak.html
+```
+
+The exporter writes `row-crop-dashboard_ia-grower_<timestamp>.html` in the output
+directory. The file is self-contained and works offline.
+
+**Evaluation build:** both variants plus a side-by-side board and per-field reference live in
+`workspace/final-assignment/reports/iowa-dashboard/`.
+
+### Inputs and dependencies
+
+- SSURGO soil survey (horizons, map units, drainage)
+- NASA POWER daily weather (farm-uniform; one grid cell for all fields)
+- Landsat and Sentinel-2 NDVI scenes plus per-year composites
+- USDA CDL rotation
+- Python packages in `requirements.txt` (`pandas`, `numpy`, `plotly`, `rasterio`)
+
+---
+
 ## Features
 
 ### **Dashboard Components**
 
 1. **NDVI Variability** (exploratory)
-   - Field×year heatmap + crop-adjusted means
-   - Identify stress and anomalies
+   - Field×year heatmap of growing-season composite means (not crop-adjusted)
+   - Identify stress and anomalies; compare fields within a season, not across years
 
 2. **Climate Context** (exploratory)
    - Growing-season precipitation, GDD, heat days
