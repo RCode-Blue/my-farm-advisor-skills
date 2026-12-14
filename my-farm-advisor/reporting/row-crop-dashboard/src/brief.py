@@ -562,11 +562,13 @@ def _build_farm_specific_brief(
 
         charts = {
             "card_title": "Canopy stability + temperature timing",
-            "canopy_title": "Farm canopy by season (NDVI, scene p95)",
+            "canopy_title": "Farm canopy range, 2021–2025 (NDVI, scene p95)",
             "canopy_note": (
-                "Band marks the 2022 heat window (DOY 185–204, 14 of 20 days >32°C, the only farm-wide "
-                "correlate with the mid-season soybean lag). Each line is the farm mean of field-clipped "
-                "Landsat p95 NDVI on shared overpass dates. NDVI saturates at peak."
+                "Shaded band is the min–max farm mean across all five seasons; the bold "
+                "line is 2022. The band marks the 2022 heat window (DOY 185–204, 14 of 20 "
+                "days >32°C, the only farm-wide correlate with the mid-season soybean lag). "
+                "Values are field-clipped Landsat p95 NDVI on shared overpass dates; NDVI "
+                "saturates at peak."
             ),
             "bars_title": f"{lag_year} (hottest year): corn vs soybean canopy",
             "bars_note": (

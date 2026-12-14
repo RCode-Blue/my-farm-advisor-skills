@@ -1781,10 +1781,11 @@ NE_SOY_COLORS = ["#d68910", "#8e44ad", "#16a085", "#2471a3"]
 
 def fig_ne_canopy_stability(farm_story: dict) -> Optional[go.Figure]:
     """
-    Nebraska: farm-mean canopy trajectory for every season, drought year highlighted.
+    Nebraska: farm-mean canopy range across seasons, drought year highlighted.
 
     Shows the main finding: all seasons converge near the same peak (~0.91 NDVI)
-    even though growing-season rainfall ranged from 366 to 618 mm.
+    even though growing-season rainfall ranged from 366 to 618 mm. The five
+    seasons are collapsed to a min–max envelope so the 2022 signal stands out.
     """
     if not farm_story or farm_story.get("story_type") != "ne_canopy_stability":
         return None
@@ -1793,22 +1794,66 @@ def fig_ne_canopy_stability(farm_story: dict) -> Optional[go.Figure]:
         return None
     lag_year = farm_story.get("lag_year")
 
-    fig = go.Figure()
-    for year in sorted(trajectories):
-        points = sorted(trajectories[year], key=lambda p: p["doy"])
-        if len(points) < 2:
+    # Build a shared DOY grid and an envelope across all seasons. Individual
+    # seasons are reduced to their min/max so the story stays legible; the lag
+    # year is then drawn bold on top.
+    series_by_year = {}
+    grid = set()
+    for year, points in trajectories.items():
+        ordered = sorted(points, key=lambda p: p["doy"])
+        xs = [p["doy"] for p in ordered]
+        ys = [p["ndvi"] for p in ordered]
+        if len(xs) < 2:
             continue
-        is_highlight = year == lag_year
-        color = NE_DROUGHT if is_highlight else NE_MUTED
+        series_by_year[year] = (xs, ys)
+        grid.update(xs)
+    if len(series_by_year) < 2:
+        return None
+    grid = sorted(grid)
+
+    low, high = [], []
+    for doy in grid:
+        values = [
+            float(np.interp(doy, xs, ys))
+            for xs, ys in series_by_year.values()
+            if xs[0] <= doy <= xs[-1]
+        ]
+        low.append(min(values) if values else None)
+        high.append(max(values) if values else None)
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=grid, y=low,
+            mode="lines", line=dict(width=0),
+            hoverinfo="skip", showlegend=False,
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=grid, y=high,
+            mode="lines", line=dict(width=0),
+            fill="tonexty", fillcolor="rgba(138, 143, 106, 0.20)",
+            name=f"{min(series_by_year)}–{max(series_by_year)} range",
+            customdata=low,
+            hovertemplate=(
+                "Season range · DOY %{x}<br>"
+                "NDVI %{customdata:.3f}–%{y:.3f}<extra></extra>"
+            ),
+        )
+    )
+
+    highlight = series_by_year.get(lag_year)
+    if highlight:
+        xs, ys = highlight
         fig.add_trace(
             go.Scatter(
-                x=[p["doy"] for p in points],
-                y=[p["ndvi"] for p in points],
+                x=xs, y=ys,
                 mode="lines+markers",
-                name=str(year),
-                line=dict(color=color, width=3.2 if is_highlight else 1.6),
-                marker=dict(size=6 if is_highlight else 3, color=color),
-                hovertemplate=f"{year} · DOY %{{x}}<br>NDVI %{{y:.3f}}<extra></extra>",
+                name=str(lag_year),
+                line=dict(color=NE_DROUGHT, width=3.2),
+                marker=dict(size=6, color=NE_DROUGHT),
+                hovertemplate=f"{lag_year} · DOY %{{x}}<br>NDVI %{{y:.3f}}<extra></extra>",
             )
         )
 
