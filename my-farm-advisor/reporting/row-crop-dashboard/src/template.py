@@ -946,7 +946,7 @@ def render_html(
         .trends-card-title { font-size: 17px; font-weight: 600; margin-bottom: 8px !important; }
         .trends-grid {
             display: grid;
-            grid-template-columns: 1.6fr 1fr;
+            grid-template-columns: 1.35fr 1fr;
             gap: 14px;
             align-items: stretch;
         }
@@ -972,9 +972,11 @@ def render_html(
             font-variant-numeric: tabular-nums;
             white-space: nowrap;
             margin-top: 2px !important;
+            /* Reserve the top-right corner so the value wraps before the icon. */
+            padding-right: 22px;
         }
         .trend-value--text {
-            font-size: 15px;
+            font-size: 14px;
             line-height: 1.25;
             white-space: normal;
             overflow-wrap: anywhere;

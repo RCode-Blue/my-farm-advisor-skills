@@ -1864,11 +1864,11 @@ def fig_ne_canopy_stability(farm_story: dict) -> Optional[go.Figure]:
             fillcolor=NE_DROUGHT, opacity=0.10, line_width=0, layer="below",
         )
         fig.add_annotation(
-            x=194.5, y=0.52,
+            x=82, y=0.66,
             text="2022 mid-season heat<br>14 of 20 days >32°C",
-            showarrow=False, xanchor="center", yanchor="middle",
+            showarrow=False, xanchor="left", yanchor="middle",
             font=dict(size=10, color=NE_DROUGHT),
-            align="center",
+            align="left",
         )
         fig.add_vline(
             x=193, line_dash="dash", line_color=NE_DROUGHT, line_width=1, opacity=0.6,
