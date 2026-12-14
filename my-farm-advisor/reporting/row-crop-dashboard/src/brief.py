@@ -483,12 +483,12 @@ def _build_farm_specific_brief(
         scout_start = date(2023, 1, 1) + timedelta(days=184)   # DOY 185
         scout_end = date(2023, 1, 1) + timedelta(days=203)     # DOY 204
         kpis.append({
-            "label": f"{scout_start:%B} {scout_start.day}–{scout_end.day}",
-             "value": f"Scout window<br/>July {scout_start.day}–{scout_end.day}",
+            "label": f"Scout window<br/>July {scout_start.day}–{scout_end.day}",
+            "value": "Scouting opens",
             "sub": "(tied to crop establishment peak)",
             "icon": "sprout",
             "text": True,
-             "html": True,
+            "html": True,
         })
 
         # Tile 4: action — fields to prioritise in the walk
