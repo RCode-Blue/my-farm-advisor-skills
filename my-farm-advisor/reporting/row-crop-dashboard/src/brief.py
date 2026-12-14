@@ -9,7 +9,7 @@ on threshold flags, drainage composition, weather, and raw NDVI only.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Optional
 
 import numpy as np
@@ -18,6 +18,7 @@ import pandas as pd
 from constraints import CONSTRAINT
 from data_loader import poor_share_strict
 from farm_stories import get_farm_story
+from live_weather import current_heat_days
 
 FERTILITY_STATUS_COLS = {
     "om_status": "organic matter",
@@ -435,51 +436,67 @@ def _build_farm_specific_brief(
         peak_hi = max(peak_values) if peak_values else None
         max_spread = max(spread_by_year.values()) if spread_by_year else None
 
-        # KPI 1: peak canopy range across seasons
+        # Tile 1: confidence in the baseline (real peak range, 5 seasons)
         if peak_lo is not None:
+            range_pct = (peak_hi - peak_lo) / peak_hi * 100 if peak_hi else 0.0
             kpis.append({
-                "label": "Peak canopy (NDVI)",
-                "value": f"{peak_lo:.2f}–{peak_hi:.2f}",
-                "sub": f"all {len(peak_values)} seasons",
+                "label": (
+                    f"Peak canopy is ±{range_pct:.1f}% across "
+                    f"{len(peak_values)} years"
+                ),
+                "value": f"NDVI: {peak_lo:.3f}–{peak_hi:.3f}",
+                "sub": "",
                 "icon": "leaf",
+                "text": True,
             })
 
-        # KPI 2: driest growing season with heat note
-        if driest is not None and rain:
-            driest_rain = rain.get(driest, 0)
-            wettest_rain = rain.get(wettest, 0) if wettest is not None else None
-            heat_days = heat.get(driest)
-            if wettest_rain:
-                pct = (wettest_rain - driest_rain) / wettest_rain * 100
-                sub = f"{pct:.0f}% below {wettest} ({wettest_rain:.0f} mm)"
-            else:
-                sub = "driest of five seasons"
-            if heat_days is not None:
-                sub += f"; {heat_days:.0f} days >32°C"
-            kpis.append({
-                "label": f"{driest} growing-season rain",
-                "value": f"{driest_rain:.0f} mm",
-                "sub": sub,
-                "icon": "droplet",
-            })
+        # Tile 2: urgency — current heat load against the 2022 precedent
+        precedent_year = lag_year if lag_year is not None else 2022
+        precedent_days = heat.get(precedent_year)
+        live_heat = current_heat_days(ctx)
+        heat_sub = (
+            f"Days >32°C through mid-July (vs. {precedent_year}: "
+            f"{precedent_days:.0f} days)"
+            if precedent_days is not None
+            else "Days >32°C through mid-July"
+        )
+        if live_heat is not None:
+            heat_value = f"{live_heat['days']} days >32 °C"
+        elif precedent_days is not None:
+            heat_value = (
+                f"{precedent_year} had {precedent_days:.0f} days; "
+                "that's the precedent"
+            )
+        else:
+            heat_value = "Heat data unavailable"
+        kpis.append({
+            "label": "Current heat load",
+            "value": heat_value,
+            "sub": heat_sub,
+            "icon": "sun",
+            "text": True,
+        })
 
-        # KPI 3: field spread at peak
-        if max_spread is not None:
-            kpis.append({
-                "label": "Field spread at peak",
-                "value": f"≤ {max_spread:.2f}",
-                "sub": f"NDVI range across {n_fields_story} fields, every season",
-                "icon": "layers",
-            })
+        # Tile 3: timing — the mid-July scouting window (DOY 185–204)
+        scout_start = date(2023, 1, 1) + timedelta(days=184)   # DOY 185
+        scout_end = date(2023, 1, 1) + timedelta(days=203)     # DOY 204
+        kpis.append({
+            "label": f"{scout_start:%B} {scout_start.day}–{scout_end.day}",
+            "value": "Scout window",
+            "sub": "(tied to crop establishment peak)",
+            "icon": "sprout",
+            "text": True,
+        })
 
-        # KPI 4: drought-year soybean timing
-        if lag_year is not None and soy_fields:
-            kpis.append({
-                "label": f"{lag_year} soybean timing",
-                "value": f"{len(lagging)} of {len(soy_fields)}",
-                "sub": "soybean fields behind at mid-July",
-                "icon": "alert-triangle",
-            })
+        # Tile 4: action — fields to prioritise in the walk
+        watch_fields = ", ".join(sorted(lagging)) if lagging else "none flagged"
+        kpis.append({
+            "label": watch_fields,
+            "value": "Fields to watch",
+            "sub": "",
+            "icon": "alert",
+            "text": True,
+        })
 
         # Action 1: scout soybean establishment in hot springs (testable heuristic)
         if lag_year is not None and lagging:

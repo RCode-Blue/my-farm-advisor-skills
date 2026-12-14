@@ -972,6 +972,12 @@ def render_html(
             white-space: nowrap;
             margin-top: 2px !important;
         }
+        .trend-value--text {
+            font-size: 15px;
+            line-height: 1.25;
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
         .trend-label { font-size: 12px; font-weight: 500; margin-top: 2px !important; }
         .trend-sub { font-size: 11px; color: var(--brief-ink-3); margin-top: 2px !important; }
         .trends-bars {
@@ -3046,7 +3052,7 @@ def _build_trends_html(brief: dict) -> str:
         f"""
             <div class="trend-tile">
                 <span class="trend-icon">{_icon(k.get("icon", "leaf"), 18)}</span>
-                <p class="trend-value">{_esc(k["value"])}</p>
+                <p class="trend-value{' trend-value--text' if k.get("text") else ''}">{_esc(k["value"])}</p>
                 <p class="trend-label">{_esc(k["label"])}</p>
                 <p class="trend-sub">{_esc(k.get("sub", ""))}</p>
             </div>"""
