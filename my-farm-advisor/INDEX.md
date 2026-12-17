@@ -7,6 +7,7 @@ Use this umbrella index to route into the major farm workflows. Start from the a
 - [EDA](eda/INDEX.md) - exploratory analysis, comparisons, and visualization
 - [Field Management](field-management/INDEX.md) - boundaries, sampling, and headlands
 - [Imagery](imagery/INDEX.md) - Landsat and Sentinel-2 guides
+- [Reporting](reporting/row-crop-dashboard/README.md) - grower-level Row Crop Intelligence dashboards (Plotly HTML)
 - [Soil](soil/INDEX.md) - SSURGO, posters, and CDL
 - [Terrain](terrain/INDEX.md) - DEM source policy, elevation provenance, and terrain derivatives
 - [Strategy](strategy/INDEX.md) - crop strategy and maturity planning

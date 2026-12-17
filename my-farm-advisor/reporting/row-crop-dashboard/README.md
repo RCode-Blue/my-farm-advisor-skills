@@ -272,6 +272,7 @@ Flask==2.3.3           # Web framework
 pandas==2.0.3          # Data manipulation
 numpy==1.24.3          # Numerical computing
 Werkzeug==2.3.7        # WSGI utilities
+rasterio==1.5.2        # Landsat scene statistics (field-clipped NDVI)
 ```
 
 Install:

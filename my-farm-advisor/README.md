@@ -273,6 +273,7 @@ The umbrella entrypoint is [`SKILL.md`](SKILL.md). From there, the skill routes 
 | ---------------- | ---------------------------------------------------------------------- | -------------------------------------------------------- |
 | Admin            | Geospatial administration and interactive map workflows                | [`admin/INDEX.md`](admin/INDEX.md)                       |
 | Data Sources     | Canonical rebuilds, data pipelines, and farm intelligence reporting    | [`data-sources/INDEX.md`](data-sources/INDEX.md)         |
+| Reporting        | Grower-level Row Crop Intelligence dashboards (Plotly HTML)            | [`reporting/row-crop-dashboard/README.md`](reporting/row-crop-dashboard/README.md) |
 | EDA              | Exploratory analysis, comparisons, correlations, and time-series views | [`eda/INDEX.md`](eda/INDEX.md)                           |
 | Field Management | Boundaries, field sampling, and headlands workflows                    | [`field-management/INDEX.md`](field-management/INDEX.md) |
 | Imagery          | Landsat and Sentinel-2 workflows for vegetation and scene analysis     | [`imagery/INDEX.md`](imagery/INDEX.md)                   |
@@ -280,6 +281,41 @@ The umbrella entrypoint is [`SKILL.md`](SKILL.md). From there, the skill routes 
 | Terrain          | DEM source policy, elevation provenance, and terrain derivatives       | [`terrain/INDEX.md`](terrain/INDEX.md)                   |
 | Strategy         | Crop strategy and maturity planning workflows                          | [`strategy/INDEX.md`](strategy/INDEX.md)                 |
 | Weather          | NASA POWER weather ingestion and downstream weather analysis           | [`weather/INDEX.md`](weather/INDEX.md)                   |
+
+## Reporting: Row Crop Intelligence Dashboard
+
+The reusable dashboard skill lives in [`reporting/row-crop-dashboard/`](reporting/row-crop-dashboard/README.md).
+It builds a grower-level, self-contained Plotly HTML dashboard covering field
+variability, crop health (NDVI), weather, soil constraints, and a grower brief
+with KPI tiles and actions.
+
+Run it from the skill folder:
+
+```bash
+cd reporting/row-crop-dashboard
+export DATA_PIPELINE_DATA_ROOT=/path/to/my-farm-advisor-runtime
+
+python3 src/build_dashboard.py \
+  --grower ne-grower \
+  --layout trends \
+  --out /path/to/nebraska-dashboard.html
+```
+
+- **Grower level:** `--grower <slug>` loads every field for that grower under the
+  runtime root; it works for `ia-grower`, `il-grower`, and `ne-grower`.
+- **Dependencies:** Python packages listed in
+  [`reporting/row-crop-dashboard/requirements.txt`](reporting/row-crop-dashboard/requirements.txt)
+  (`plotly`, `pandas`, `numpy`, `rasterio` for Landsat scene stats, plus Flask/Werkzeug
+  for the optional admin web server). Install with `pip install -r requirements.txt`.
+- **Where to look in the runtime dataset:**
+  - Dashboard output (default): `${DATA_PIPELINE_DATA_ROOT}/data-pipeline/growers/<grower>/farms/<farm>/derived/dashboards/row-crop-dashboard.html`
+  - Grower/farm inputs: `growers/<grower>/grower.json`, `farms/<farm>/farm.json`, `derived/tables/` (soil, weather, rotation CSVs)
+  - Field inputs: `fields/<field>/boundary/`, `soil/`, `weather/`, `satellite/` (per-overpass NDVI rasters and QA masks)
+  - Live weather tile cache: `~/.cache/row-crop-dashboard/live_weather`
+- **Docs:** [`reporting/row-crop-dashboard/README.md`](reporting/row-crop-dashboard/README.md)
+  (build, method, validation), [`ROW_CROP_DASHBOARD_INFO.md`](reporting/row-crop-dashboard/ROW_CROP_DASHBOARD_INFO.md)
+  (datasets, dashboard explanation, interpretation), and
+  [`AI_USAGE.md`](reporting/row-crop-dashboard/AI_USAGE.md) (how AI tools were used).
 
 ## Typical Workflow
 
@@ -340,6 +376,7 @@ This skill is the main farm-specific intelligence layer. The rest of the reposit
 - Top-level navigation: [`INDEX.md`](INDEX.md)
 - Farm data rebuild: [`data-sources/farm-data-rebuild/AGENTS.md`](data-sources/farm-data-rebuild/AGENTS.md)
 - Farm reporting: [`data-sources/farm-intelligence-reporting/AGENTS.md`](data-sources/farm-intelligence-reporting/AGENTS.md)
+- Row Crop Intelligence dashboard: [`reporting/row-crop-dashboard/README.md`](reporting/row-crop-dashboard/README.md)
 - Field boundaries: [`field-management/field-boundaries/GUIDE.md`](field-management/field-boundaries/GUIDE.md)
 - SSURGO workflows: [`soil/ssurgo-soil/GUIDE.md`](soil/ssurgo-soil/GUIDE.md)
 - DEM terrain workflows: [`terrain/dem-terrain/SKILL.md`](terrain/dem-terrain/SKILL.md)
