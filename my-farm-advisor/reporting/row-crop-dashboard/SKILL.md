@@ -26,5 +26,6 @@ Use this skill when you need to build a grower-level dashboard showing field-to-
 - [README](README.md) — install and run
 - [ROW_CROP_DASHBOARD_INFO](ROW_CROP_DASHBOARD_INFO.md) — dataset overview, dashboard explanation, interpretation guidance
 - [GUIDE](GUIDE.md) — workflow and design decisions
+- [AI_USAGE](AI_USAGE.md) — how AI tools were used and what was verified
 
 The CLI entry point is `src/build_dashboard.py --grower <slug>`.

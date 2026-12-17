@@ -255,6 +255,7 @@ docker run -e DATA_PIPELINE_DATA_ROOT=/data \
 
 | Document | Purpose |
 |----------|---------|
+| [AI_USAGE.md](AI_USAGE.md) | How AI tools were used on the final Nebraska dashboard, verified claims, and human role |
 | [USER_GUIDE.md](docs/USER_GUIDE.md) | End-user manual (how to interpret, take action) |
 | [PHASE_5_SUMMARY.md](PHASE_5_SUMMARY.md) | Deliverables, features, deployment |
 | [PHASE_5_COMPLETE.md](PHASE_5_COMPLETE.md) | Sign-off, validation results |
