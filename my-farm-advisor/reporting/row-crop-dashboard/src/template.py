@@ -1894,6 +1894,28 @@ def render_html(
         """
     map_col_class = "col-lg-6" if has_soil_figure else "col-lg-12"
 
+    # Same rule for the suitability score table: hide it when the soil
+    # suitability card is suppressed and let the risk table take the row.
+    risk_table_col_class = "col-lg-6" if has_soil_figure else "col-lg-12"
+    soil_table_card_html = ""
+    if has_soil_figure:
+        soil_table_card_html = f"""
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>🧮 SSURGO Suitability (custom)</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        {soil_table_html}
+                        <div class="caveat-box">
+                            <p>Custom relative index from USDA SSURGO survey data. This is
+                            a relative screen, not a lab-based soil-health score.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        """
+
     detail_sections_html = f"""
         <!-- Figure Grid (2x2 responsive) -->
         <div class="row">
@@ -1967,22 +1989,8 @@ def render_html(
 
         <!-- Scores Tables -->
         <div class="row">
-            <div class="col-lg-6">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <h3>🧮 SSURGO Suitability (custom)</h3>
-                    </div>
-                    <div class="figure-card-body">
-                        {soil_table_html}
-                        <div class="caveat-box">
-                            <p>Custom relative index from USDA SSURGO survey data. This is
-                            a relative screen, not a lab-based soil-health score.</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-lg-6">
+            {soil_table_card_html}
+            <div class="{risk_table_col_class}">
                 <div class="figure-card">
                     <div class="figure-card-header">
                         <h3>⚠️ Field Risk Index</h3>

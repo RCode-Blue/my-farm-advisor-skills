@@ -512,24 +512,28 @@ def fig_field_map(
         )
     )
 
-    # 1) SSURGO Suitability
-    fig.add_trace(
-        go.Choropleth(
-            geojson=merged_geojson,
-            featureidkey="properties.field_id",
-            locations=field_ids,
-            z=suitability_vals,
-            customdata=[[c] for c in suitability_cats],
-            colorscale="Greens",
-            zmin=0, zmax=100,
-            marker_line_width=1.5,
-            marker_line_color="#ffffff",
-            colorbar=dict(title="Suitability", tickvals=[0, 25, 50, 75, 100]),
-            hovertemplate="<b>%{location}</b><br>SSURGO suitability: %{z:.1f} (%{customdata[0]}) <extra></extra>",
-            name="SSURGO Suitability",
-            visible=False,
+    # 1) SSURGO Suitability. Skip when the story layer already is suitability,
+    # otherwise the dropdown gets two identical suitability entries.
+    trace_roles = ["story"]
+    if story.get("key") != "suitability":
+        fig.add_trace(
+            go.Choropleth(
+                geojson=merged_geojson,
+                featureidkey="properties.field_id",
+                locations=field_ids,
+                z=suitability_vals,
+                customdata=[[c] for c in suitability_cats],
+                colorscale="Greens",
+                zmin=0, zmax=100,
+                marker_line_width=1.5,
+                marker_line_color="#ffffff",
+                colorbar=dict(title="Suitability", tickvals=[0, 25, 50, 75, 100]),
+                hovertemplate="<b>%{location}</b><br>SSURGO suitability: %{z:.1f} (%{customdata[0]}) <extra></extra>",
+                name="SSURGO Suitability",
+                visible=False,
+            )
         )
-    )
+        trace_roles.append("suitability")
 
     # 2) Analyst Field Risk Index (never the default).
     fig.add_trace(
@@ -549,6 +553,7 @@ def fig_field_map(
             visible=False,
         )
     )
+    trace_roles.append("risk")
 
     # 3) Field labels, always on so fields are readable without hovering.
     fig.add_trace(
@@ -564,6 +569,35 @@ def fig_field_map(
             visible=True,
         )
     )
+    trace_roles.append("labels")
+
+    def _visibility(active_role):
+        return [role in (active_role, "labels") for role in trace_roles]
+
+    buttons = [
+        dict(
+            label=story_label,
+            method="update",
+            args=[{"visible": _visibility("story")}, {"title": story_label}],
+        ),
+    ]
+    if "suitability" in trace_roles:
+        buttons.append(dict(
+            label="SSURGO Suitability (custom)",
+            method="update",
+            args=[
+                {"visible": _visibility("suitability")},
+                {"title": "SSURGO Suitability (custom; higher = better)"},
+            ],
+        ))
+    buttons.append(dict(
+        label="Field Risk Index (analyst)",
+        method="update",
+        args=[
+            {"visible": _visibility("risk")},
+            {"title": "Field Risk Index (analyst; higher = more attention)"},
+        ],
+    ))
 
     fig.update_layout(
         updatemenus=[
@@ -571,37 +605,12 @@ def fig_field_map(
                 type="dropdown",
                 direction="down",
                 x=0.01, y=0.99,
-                buttons=[
-                    dict(
-                        label=story_label,
-                        method="update",
-                        args=[
-                            {"visible": [True, False, False, True]},
-                            {"title": story_label},
-                        ],
-                    ),
-                    dict(
-                        label="SSURGO Suitability (custom)",
-                        method="update",
-                        args=[
-                            {"visible": [False, True, False, True]},
-                            {"title": "SSURGO Suitability (custom; higher = better)"},
-                        ],
-                    ),
-                    dict(
-                        label="Field Risk Index (analyst)",
-                        method="update",
-                        args=[
-                            {"visible": [False, False, True, True]},
-                            {"title": "Field Risk Index (analyst; higher = more attention)"},
-                        ],
-                    ),
-                ]
+                buttons=buttons,
             )
         ],
         title=story_label,
         geo=dict(
-            fitbounds="locations",
+            fitbounds="geojson",
             showland=True,
             landcolor="#f2f2f2",
             showcountries=False,
