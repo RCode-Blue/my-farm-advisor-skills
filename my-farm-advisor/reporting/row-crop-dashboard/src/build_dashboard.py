@@ -190,7 +190,7 @@ def build_dashboard(
         ),
         "soil": fig_soil_comparison(
             ctx.fields, suitability_scores
-        ),
+        ) if (farm_story or {}).get("story_type") != "ne_canopy_stability" else None,
         "texture": fig_texture_triangle(
             suitability_scores, texture_data, soil_horizons, soil_restrictions
         ),

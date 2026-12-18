@@ -1869,6 +1869,31 @@ def render_html(
         "caption", "Darker = higher value; hover for the field reading and rating."
     )
 
+    # The SSURGO Suitability component chart only carries signal when soils
+    # differ across fields. Callers can omit the "soil" figure to hide the
+    # card and let the field map take the full row.
+    has_soil_figure = figures.get("soil") is not None
+    soil_figure_card_html = ""
+    if has_soil_figure:
+        soil_figure_card_html = """
+            <div class="col-lg-6">
+                <div class="figure-card">
+                    <div class="figure-card-header">
+                        <h3>🗂️ SSURGO Suitability (custom)</h3>
+                    </div>
+                    <div class="figure-card-body">
+                        <div id="fig-soil" class="figure-container"></div>
+                        <small class="text-muted">
+                            Custom weighted index from SSURGO survey data: organic matter,
+                            CEC, available water, drainage class, pH, and erosion risk.
+                            This is a relative screen, not a validated soil-health score.
+                        </small>
+                    </div>
+                </div>
+            </div>
+        """
+    map_col_class = "col-lg-6" if has_soil_figure else "col-lg-12"
+
     detail_sections_html = f"""
         <!-- Figure Grid (2x2 responsive) -->
         <div class="row">
@@ -1912,7 +1937,7 @@ def render_html(
         </div>
 
         <div class="row">
-            <div class="col-lg-6">
+            <div class="{map_col_class}">
                 <div class="figure-card">
                     <div class="figure-card-header">
                         <h3>🗺️ Field Map</h3>
@@ -1928,22 +1953,7 @@ def render_html(
                     </div>
                 </div>
             </div>
-
-            <div class="col-lg-6">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <h3>🗂️ SSURGO Suitability (custom)</h3>
-                    </div>
-                    <div class="figure-card-body">
-                        <div id="fig-soil" class="figure-container"></div>
-                        <small class="text-muted">
-                            Custom weighted index from SSURGO survey data: organic matter,
-                            CEC, available water, drainage class, pH, and erosion risk.
-                            This is a relative screen, not a validated soil-health score.
-                        </small>
-                    </div>
-                </div>
-            </div>
+            {soil_figure_card_html}
         </div>
 
         <!-- Transparent SSURGO constraint profile (full width) -->
