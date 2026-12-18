@@ -508,6 +508,7 @@ def fig_field_map(
                 + story_unit + " (%{customdata[0]})<extra></extra>"
             ),
             name=story_label,
+            meta=dict(unit=story_unit, digits=story_digits, custom="status"),
             visible=True,
         )
     )
@@ -530,6 +531,7 @@ def fig_field_map(
                 colorbar=dict(title="Suitability", tickvals=[0, 25, 50, 75, 100]),
                 hovertemplate="<b>%{location}</b><br>SSURGO suitability: %{z:.1f} (%{customdata[0]}) <extra></extra>",
                 name="SSURGO Suitability",
+                meta=dict(unit="", digits=1, custom="category"),
                 visible=False,
             )
         )
@@ -550,6 +552,7 @@ def fig_field_map(
             colorbar=dict(title="Risk Score", tickvals=[0, 25, 50, 75, 100]),
             hovertemplate="<b>%{location}</b><br>Risk: %{z:.1f} (rank %{customdata[0]}) <extra></extra>",
             name="Field Risk Index",
+            meta=dict(unit="", digits=1, custom="rank"),
             visible=False,
         )
     )

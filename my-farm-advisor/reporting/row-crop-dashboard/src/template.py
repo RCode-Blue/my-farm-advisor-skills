@@ -6,7 +6,9 @@ No external network requests are made at view time.
 """
 
 import json
+import logging
 import math
+from html import escape as html_escape
 from typing import Optional
 
 import pandas as pd
@@ -19,6 +21,8 @@ try:  # Plotly ships the full JS bundle; inline it for true offline viewing.
     from plotly.offline import get_plotlyjs
 except Exception:  # pragma: no cover - plotting still degrades gracefully
     get_plotlyjs = None
+
+logger = logging.getLogger(__name__)
 
 
 def _plotly_js() -> str:
@@ -271,6 +275,7 @@ def _build_soil_detail(
     soil_types: Optional[dict],
     soil_summary: Optional[dict],
     drainage_profiles: Optional[dict] = None,
+    basemap: Optional[dict] = None,
 ) -> dict:
     """Assemble the JSON payload consumed by the SSURGO detail card."""
     field_ids = [field["field_id"] for field in ctx.fields]
@@ -390,6 +395,7 @@ def _build_soil_detail(
         "horizons": horizons_by_field,
         "restrictions": restrictions_by_field,
         "soil_types": types_payload,
+        "basemap": basemap,
     }
 
 
@@ -536,10 +542,39 @@ def render_html(
     # Build narrative sections
     narrative_html = _build_narrative_html(narrative)
 
+    # Fetch a satellite backdrop once at build time and embed it as a data URI
+    # so both maps keep a real map background while staying offline at view time.
+    basemap = None
+    try:
+        from basemap import build_basemap, bounds_from_geojson
+
+        field_geojson = soil_types
+        if not field_geojson:
+            field_map = figures_payload.get("field_map") or {}
+            maps = field_map.get("data") or []
+            if maps:
+                field_geojson = maps[0].get("geojson")
+        basemap = build_basemap(bounds_from_geojson(field_geojson))
+    except Exception as exc:  # pragma: no cover - backdrop is optional
+        logger.warning("Could not build map basemap: %s", exc)
+        basemap = None
+
+    # Layer choices for the field-map header dropdown (populated server-side
+    # so the options are present even before the script runs).
+    field_map_layer_options = ""
+    fm_payload = figures_payload.get("field_map") or {}
+    fm_menus = ((fm_payload.get("layout") or {}).get("updatemenus") or [])
+    fm_buttons = (fm_menus[0].get("buttons") or []) if fm_menus else []
+    for index, button in enumerate(fm_buttons):
+        label = button.get("label") or "Layer"
+        field_map_layer_options += (
+            f'<option value="{index}">{html_escape(str(label))}</option>'
+        )
+
     # Soil texture and SSURGO detail payloads (JSON for the client renderers).
     soil_detail = _build_soil_detail(
         ctx, soil_horizons, soil_restrictions, soil_types, soil_summary,
-        drainage_profiles,
+        drainage_profiles, basemap=basemap,
     )
     soil_detail_js = json.dumps(soil_detail, separators=(",", ":")).replace("</", "<\\/")
 
@@ -553,6 +588,15 @@ def render_html(
             flex-wrap: wrap;
         }
         .card-head-flex h3 { margin: 0; }
+        #fig-map svg {
+            display: block;
+            width: 100%;
+            height: auto;
+            border-radius: 6px;
+            background: #eef0ea;
+        }
+        #fig-map path { transition: fill-opacity 0.15s; }
+        #fig-map path:hover { fill-opacity: 1; }
         .soil-control {
             display: flex;
             align-items: center;
@@ -1167,8 +1211,9 @@ def render_html(
                     Source: USDA SSURGO map units, components, and horizons joined to field
                     boundaries. Drainage and dominant soil are area-weighted across the field's
                     map units and components, so a field can contain several drainage classes.
-                    "All fields" shows the farm-wide soil-type map; choose a single field for the
-                    depth profile, horizon table, and CSV. Depth values are centimetres (cm).
+                    "All fields" shows the farm-wide soil-type map, drawn over an embedded
+                    satellite backdrop; choose a single field for the depth profile, horizon
+                    table, and CSV. Depth values are centimetres (cm).
                     Summary tiles use the same depth basis as the constraint table: surface
                     properties over 0–30 cm, AWC as total water to 200 cm, and CEC as a
                     full-profile horizon average.
@@ -1577,6 +1622,25 @@ def render_html(
             const svgParts = [
                 '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Soil-type map">'
             ];
+            const basemap = soilDetail.basemap;
+            if (basemap && basemap.uri && basemap.bounds) {
+                const b = basemap.bounds;
+                const topLeft = project([b[0], b[3]]);
+                const bottomRight = project([b[2], b[1]]);
+                const imgW = bottomRight[0] - topLeft[0];
+                const imgH = bottomRight[1] - topLeft[1];
+                if (imgW > 0 && imgH > 0) {
+                    svgParts.push('<image href="' + basemap.uri +
+                        '" x="' + topLeft[0].toFixed(2) +
+                        '" y="' + topLeft[1].toFixed(2) +
+                        '" width="' + imgW.toFixed(2) +
+                        '" height="' + imgH.toFixed(2) +
+                        '" opacity="0.8" preserveAspectRatio="none"/>');
+                }
+            } else {
+                svgParts.push('<rect x="0" y="0" width="' + W +
+                    '" height="' + H + '" fill="#f1f2ec"/>');
+            }
             features.forEach(function(feature) {
                 const props = feature.properties || {};
                 const path = pathFor(feature.geometry);
@@ -1593,9 +1657,17 @@ def render_html(
                 if (props.om != null) titleLines.push('OM ' + props.om + '% · pH ' + props.ph);
                 if (props.awc != null) titleLines.push('AWC ' + props.awc + ' cm/cm · CEC ' + props.cec + ' cmol(+)/kg');
                 svgParts.push('<path d="' + path + '" fill="' + fill +
-                    '" fill-rule="evenodd" stroke="#ffffff" stroke-width="0.6">' +
+                    '" fill-opacity="0.88" fill-rule="evenodd" stroke="#ffffff" ' +
+                    'stroke-width="0.6">' +
                     '<title>' + escapeHtml(titleLines.join('\\n')) + '</title></path>');
             });
+            if (basemap && basemap.attribution) {
+                svgParts.push('<text x="' + (W - 6) + '" y="' + (H - 6) +
+                    '" text-anchor="end" font-size="9" fill="#ffffff" ' +
+                    'stroke="#1b1b1b" stroke-width="1.8" stroke-opacity="0.6" ' +
+                    'paint-order="stroke" pointer-events="none">' +
+                    escapeHtml(basemap.attribution) + '</text>');
+            }
             svgParts.push('</svg>');
             mapEl.innerHTML = svgParts.join('');
             legendEl.innerHTML = legendHtml;
@@ -1828,6 +1900,288 @@ def render_html(
             renderRestrictions(id);
         }
 
+        function renderFieldMap() {
+            const el = document.getElementById('fig-map');
+            if (!el) return;
+            const fig = (typeof figuresData !== 'undefined') ? figuresData.field_map : null;
+            const select = document.getElementById('field-map-layer');
+            if (!fig || !fig.data || !fig.data.length) {
+                el.innerHTML = '<p class="figure-fallback">Figure unavailable for this grower.</p>';
+                return;
+            }
+            const menus = (fig.layout && fig.layout.updatemenus) || [];
+            const buttons = (menus[0] && menus[0].buttons) || [];
+            const layers = [];
+            buttons.forEach(function(btn) {
+                const args = btn.args || [];
+                const visible = (args[0] && args[0].visible) || [];
+                for (let i = 0; i < fig.data.length; i++) {
+                    const trace = fig.data[i];
+                    if (visible[i] && trace.type === 'choropleth') {
+                        layers.push({ label: btn.label || trace.name || 'Layer', trace: trace });
+                        break;
+                    }
+                }
+            });
+            if (!layers.length) {
+                fig.data.forEach(function(trace) {
+                    if (trace.type === 'choropleth') {
+                        layers.push({ label: trace.name || 'Layer', trace: trace });
+                    }
+                });
+            }
+            if (!layers.length) {
+                el.innerHTML = '<p class="figure-fallback">Figure unavailable for this grower.</p>';
+                return;
+            }
+            if (select) {
+                if (select.options.length !== layers.length) {
+                    select.innerHTML = layers.map(function(layer, i) {
+                        return '<option value="' + i + '">' +
+                            escapeHtml(layer.label) + '</option>';
+                    }).join('');
+                }
+                select.value = '0';
+            }
+
+            const labelTrace = fig.data.find(function(trace) {
+                return trace.type === 'scattergeo' && trace.mode === 'text';
+            }) || { lon: [], lat: [], text: [] };
+            const basemap = soilDetail.basemap;
+
+            function parseColor(value) {
+                if (!value) return [128, 128, 128];
+                const text = String(value).trim();
+                if (text.charAt(0) === '#') {
+                    let hex = text.substring(1);
+                    if (hex.length === 3) {
+                        hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+                    }
+                    return [
+                        parseInt(hex.substring(0, 2), 16),
+                        parseInt(hex.substring(2, 4), 16),
+                        parseInt(hex.substring(4, 6), 16)
+                    ];
+                }
+                const match = text.match(/rgba?\\(([^)]+)\\)/);
+                if (match) {
+                    const parts = match[1].split(',').map(Number);
+                    return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+                }
+                return [128, 128, 128];
+            }
+
+            function scaleColor(fraction, scale) {
+                if (!Array.isArray(scale) || !scale.length) return 'rgb(200,200,200)';
+                if (!Array.isArray(scale[0])) return 'rgb(200,200,200)';
+                const t = Math.max(0, Math.min(1, fraction));
+                let index = 0;
+                while (index < scale.length - 2 && t > scale[index + 1][0]) index += 1;
+                const low = scale[index];
+                const high = scale[index + 1] || low;
+                const span = (high[0] - low[0]) || 1;
+                const local = Math.max(0, Math.min(1, (t - low[0]) / span));
+                const a = parseColor(low[1]);
+                const b = parseColor(high[1]);
+                const channels = a.map(function(channel, i) {
+                    return Math.round(channel + (b[i] - channel) * local);
+                });
+                return 'rgb(' + channels.join(',') + ')';
+            }
+
+            function eachCoord(geometry, callback) {
+                if (!geometry) return;
+                function walk(node) {
+                    if (!Array.isArray(node)) return;
+                    if (typeof node[0] === 'number' && typeof node[1] === 'number') {
+                        callback(node);
+                        return;
+                    }
+                    node.forEach(walk);
+                }
+                walk(geometry.coordinates || []);
+            }
+
+            function pathFor(geometry, project) {
+                if (!geometry) return '';
+                const polygons = geometry.type === 'Polygon'
+                    ? [geometry.coordinates]
+                    : (geometry.type === 'MultiPolygon' ? geometry.coordinates : []);
+                const parts = [];
+                polygons.forEach(function(polygon) {
+                    (polygon || []).forEach(function(ring) {
+                        if (!ring || ring.length < 3) return;
+                        parts.push(ring.map(function(coord, index) {
+                            const pt = project(coord);
+                            return (index === 0 ? 'M' : 'L') +
+                                pt[0].toFixed(2) + ' ' + pt[1].toFixed(2);
+                        }).join(' ') + ' Z');
+                    });
+                });
+                return parts.join(' ');
+            }
+
+            function draw(layerIndex) {
+                const active = layers[layerIndex] || layers[0];
+                const trace = active.trace;
+                const features = (trace.geojson && trace.geojson.features) || [];
+                if (!features.length) {
+                    el.innerHTML = '<p class="figure-fallback">No field boundaries available.</p>';
+                    return;
+                }
+                let minLon = Infinity, maxLon = -Infinity;
+                let minLat = Infinity, maxLat = -Infinity;
+                features.forEach(function(feature) {
+                    eachCoord(feature.geometry, function(coord) {
+                        if (coord[0] < minLon) minLon = coord[0];
+                        if (coord[0] > maxLon) maxLon = coord[0];
+                        if (coord[1] < minLat) minLat = coord[1];
+                        if (coord[1] > maxLat) maxLat = coord[1];
+                    });
+                });
+                if (!isFinite(minLon) || !isFinite(minLat)) {
+                    el.innerHTML = '<p class="figure-fallback">Field coordinates unavailable.</p>';
+                    return;
+                }
+                const spanLon = Math.max(maxLon - minLon, 1e-9);
+                const spanLat = Math.max(maxLat - minLat, 1e-9);
+                const minLonV = minLon - spanLon * 0.08;
+                const maxLonV = maxLon + spanLon * 0.08;
+                const minLatV = minLat - spanLat * 0.08;
+                const maxLatV = maxLat + spanLat * 0.08;
+                const W = 760, H = 500, PAD = 16, LEGEND_W = 82;
+                const midLat = (minLat + maxLat) / 2;
+                const lonScale = Math.max(Math.cos(midLat * Math.PI / 180), 0.01);
+                const width = (maxLonV - minLonV) * lonScale;
+                const height = maxLatV - minLatV;
+                const availW = W - 2 * PAD - LEGEND_W;
+                const availH = H - 2 * PAD;
+                const scale = Math.min(availW / width, availH / height);
+                const offsetX = PAD + (availW - width * scale) / 2;
+                const offsetY = PAD + (availH - height * scale) / 2;
+                function project(coord) {
+                    return [
+                        offsetX + (coord[0] - minLonV) * lonScale * scale,
+                        H - (offsetY + (coord[1] - minLatV) * scale)
+                    ];
+                }
+
+                const zByLocation = {};
+                const cdByLocation = {};
+                (trace.locations || []).forEach(function(loc, i) {
+                    zByLocation[loc] = trace.z ? trace.z[i] : null;
+                    cdByLocation[loc] = trace.customdata ? trace.customdata[i] : null;
+                });
+                const zmin = trace.zmin == null ? 0 : Number(trace.zmin);
+                const zmax = trace.zmax == null ? 100 : Number(trace.zmax);
+                const span = (zmax - zmin) || 1;
+                const meta = trace.meta || {};
+                const digits = meta.digits == null ? 1 : Number(meta.digits);
+                const unit = meta.unit || '';
+                const scaleStops = trace.colorscale || [];
+
+                const parts = [];
+                parts.push('<svg viewBox="0 0 ' + W + ' ' + H +
+                    '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Field map">');
+                if (basemap && basemap.uri && basemap.bounds) {
+                    const b = basemap.bounds;
+                    const topLeft = project([b[0], b[3]]);
+                    const bottomRight = project([b[2], b[1]]);
+                    const imgW = bottomRight[0] - topLeft[0];
+                    const imgH = bottomRight[1] - topLeft[1];
+                    if (imgW > 0 && imgH > 0) {
+                        parts.push('<image href="' + basemap.uri + '" x="' +
+                            topLeft[0].toFixed(2) + '" y="' + topLeft[1].toFixed(2) +
+                            '" width="' + imgW.toFixed(2) + '" height="' + imgH.toFixed(2) +
+                            '" opacity="0.8" preserveAspectRatio="none"/>');
+                    }
+                } else {
+                    parts.push('<rect x="0" y="0" width="' + W + '" height="' + H +
+                        '" fill="#f1f2ec"/>');
+                }
+                features.forEach(function(feature) {
+                    const props = feature.properties || {};
+                    const fieldId = props.field_id || props.id || '';
+                    const path = pathFor(feature.geometry, project);
+                    if (!path) return;
+                    const zValue = zByLocation[fieldId];
+                    const fill = (zValue === null || zValue === undefined || isNaN(zValue))
+                        ? '#cfcfcf'
+                        : scaleColor((Number(zValue) - zmin) / span, scaleStops);
+                    const custom = cdByLocation[fieldId];
+                    let tooltip = fieldId + '\\n' + (trace.name || active.label) + ': ' +
+                        (zValue === null || zValue === undefined || isNaN(zValue)
+                            ? '—'
+                            : Number(zValue).toFixed(digits) + unit);
+                    if (custom !== null && custom !== undefined && custom !== '') {
+                        tooltip += meta.custom === 'rank'
+                            ? ' (rank ' + custom + ')'
+                            : ' (' + custom + ')';
+                    }
+                    parts.push('<path d="' + path + '" fill="' + fill +
+                        '" fill-opacity="0.86" fill-rule="evenodd" stroke="#ffffff" ' +
+                        'stroke-width="1.5" data-field="' + escapeHtml(fieldId) + '">' +
+                        '<title>' + escapeHtml(tooltip) + '</title></path>');
+                });
+                (labelTrace.lon || []).forEach(function(lon, i) {
+                    const lat = (labelTrace.lat || [])[i];
+                    const text = (labelTrace.text || [])[i];
+                    if (lat === undefined || !text) return;
+                    const pt = project([lon, lat]);
+                    parts.push('<text x="' + pt[0].toFixed(1) + '" y="' + pt[1].toFixed(1) +
+                        '" text-anchor="middle" dominant-baseline="middle" font-size="11" ' +
+                        'font-weight="700" fill="#ffffff" stroke="#17324d" ' +
+                        'stroke-width="2.6" paint-order="stroke" stroke-linejoin="round" ' +
+                        'pointer-events="none">' + escapeHtml(text) + '</text>');
+                });
+
+                // Vertical colorbar/legend on the right.
+                const barX = W - 64;
+                const barY = 56;
+                const barH = H - 130;
+                const barW = 14;
+                const gradStops = (Array.isArray(scaleStops) ? scaleStops : []).map(function(stop) {
+                    return '<stop offset="' + (Number(stop[0]) * 100).toFixed(1) +
+                        '%" stop-color="' + stop[1] + '"/>';
+                }).join('');
+                parts.push('<defs><linearGradient id="field-map-grad" x1="0" y1="1" x2="0" y2="0">' +
+                    gradStops + '</linearGradient></defs>');
+                parts.push('<rect x="' + barX + '" y="' + barY + '" width="' + barW +
+                    '" height="' + barH + '" fill="url(#field-map-grad)" stroke="#ffffff" ' +
+                    'stroke-width="1.2" rx="2"/>');
+                [0, 0.5, 1].forEach(function(frac) {
+                    const y = barY + barH * (1 - frac);
+                    const value = zmin + span * frac;
+                    const label = value.toFixed(frac === 0.5 && span <= 1 ? 2 : 0);
+                    parts.push('<line x1="' + (barX + barW) + '" x2="' + (barX + barW + 4) +
+                        '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) +
+                        '" stroke="#ffffff" stroke-width="1"/>');
+                    parts.push('<text x="' + (barX + barW + 7) + '" y="' + (y + 3).toFixed(1) +
+                        '" font-size="10" fill="#ffffff" stroke="#17324d" stroke-width="2" ' +
+                        'paint-order="stroke" stroke-linejoin="round">' + label + '</text>');
+                });
+                parts.push('<text x="' + PAD + '" y="' + (PAD + 12) + '" font-size="12" ' +
+                    'font-weight="700" fill="#ffffff" stroke="#17324d" stroke-width="2.6" ' +
+                    'paint-order="stroke" stroke-linejoin="round">' +
+                    escapeHtml(trace.name || active.label) + '</text>');
+                if (basemap && basemap.attribution) {
+                    parts.push('<text x="' + PAD + '" y="' + (H - 8) + '" font-size="9" ' +
+                        'fill="#ffffff" stroke="#1b1b1b" stroke-width="1.8" ' +
+                        'stroke-opacity="0.6" paint-order="stroke" pointer-events="none">' +
+                        escapeHtml(basemap.attribution) + '</text>');
+                }
+                parts.push('</svg>');
+                el.innerHTML = parts.join('');
+            }
+
+            if (select) {
+                select.addEventListener('change', function() {
+                    draw(Number(select.value));
+                });
+            }
+            draw(0);
+        }
+
         buildFieldSelect();
         fieldSelect.addEventListener('change', updateSoilDetail);
         mapMetricSelect.addEventListener('change', function() {
@@ -1838,6 +2192,7 @@ def render_html(
         });
         document.getElementById('soil-csv-btn').addEventListener('click', downloadSoilCsv);
         updateSoilDetail();
+        renderFieldMap();
     </script>
     """
 
@@ -1953,7 +2308,15 @@ def render_html(
             <div class="{map_col_class}">
                 <div class="figure-card">
                     <div class="figure-card-header">
-                        <h3>🗺️ Field Map</h3>
+                        <div class="card-head-flex">
+                            <h3>🗺️ Field Map</h3>
+                            <div class="soil-control">
+                                <label for="field-map-layer">Layer</label>
+                                <select id="field-map-layer" aria-label="Field map layer">
+                                    {field_map_layer_options}
+                                </select>
+                            </div>
+                        </div>
                     </div>
                     <div class="figure-card-body">
                         <div id="fig-map" class="figure-container"></div>
@@ -1961,7 +2324,8 @@ def render_html(
                             Default layer: {story_label}. {story_caption}
                             Use the dropdown to switch to SSURGO Suitability (custom)
                             or the analyst Field Risk Index. Field IDs are labelled on
-                            the map; no map tiles are loaded.
+                            the map. Satellite imagery is embedded in the file, so no
+                            network requests are made at view time.
                         </small>
                     </div>
                 </div>
@@ -2409,7 +2773,8 @@ def render_html(
         renderFigure('ndvi', 'fig-ndvi');
         renderFigure('climate', 'fig-climate');
         renderFigure('climate_heat', 'fig-climate-heat');
-        renderFigure('field_map', 'fig-map');
+        // The field map is drawn as an inline SVG in the soil-detail script so
+        // it can share the embedded satellite backdrop with the soil-type map.
         renderFigure('soil', 'fig-soil');
         renderFigure('texture', 'fig-texture');
         renderFigure('constraints', 'fig-constraints');

@@ -109,7 +109,12 @@ directory. The file is self-contained and works offline.
 - NASA POWER daily weather (farm-uniform; one grid cell for all fields)
 - Landsat and Sentinel-2 NDVI scenes plus per-year composites
 - USDA CDL rotation
-- Python packages in `requirements.txt` (`pandas`, `numpy`, `plotly`, `rasterio`)
+- Python packages in `requirements.txt` (`pandas`, `numpy`, `plotly`, `rasterio`, `Pillow`)
+- At build time, a satellite basemap for the farm extent is fetched from Esri
+  World Imagery (OpenStreetMap fallback) and cached under
+  `~/.cache/row-crop-dashboard/basemap/tiles`. The stitched JPEG is embedded in
+  the HTML, so viewing still requires no network. Set `ROW_CROP_BASEMAP=0` to
+  skip the backdrop.
 
 ---
 

@@ -34,7 +34,7 @@ This dashboard is built for growers managing multiple fields, showing field-to-f
 
 3. **Field Map** (Geospatial)
    - Choropleth colored by SSURGO Suitability (custom) or Risk Index
-   - GeoJSON inline; no external tiles or tokens
+   - GeoJSON inline plus an embedded satellite backdrop; no external requests or tokens at view time
 
 4. **SSURGO Suitability (custom)** (Soil/Sustainability)
    - SSURGO properties: OM, CEC, texture, drainage, AWS, pH

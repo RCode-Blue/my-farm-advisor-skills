@@ -147,7 +147,8 @@ function cleanup(code) {
 
   const boxes = await evalJs(`JSON.stringify(
     Array.from(document.querySelectorAll('.figure-container'))
-      .filter(el => el.classList.contains('js-plotly-plot') || el.querySelector('.js-plotly-plot'))
+      .filter(el => el.classList.contains('js-plotly-plot') ||
+        el.querySelector('.js-plotly-plot') || el.querySelector('svg'))
       .map(el => {
         const r = el.getBoundingClientRect();
         return {
@@ -171,14 +172,19 @@ function cleanup(code) {
   let totalBytes = 0;
 
   for (const box of targets) {
+    // The satellite-backed field map is photographic; JPEG keeps its static
+    // preview an order of magnitude smaller than PNG.
+    const useJpeg = box.id === 'fig-map';
     const shot = await send('Page.captureScreenshot', {
-      format: 'png',
+      format: useJpeg ? 'jpeg' : 'png',
+      ...(useJpeg ? { quality: 82 } : {}),
       captureBeyondViewport: true,
       optimizeForSpeed: true,
       clip: { x: box.x, y: box.y, width: box.w, height: box.h, scale: SCALE },
     }, sid);
     const png = Buffer.from(shot.result.data, 'base64');
-    const dataUri = 'data:image/png;base64,' + png.toString('base64');
+    const dataUri = (useJpeg ? 'data:image/jpeg;base64,' : 'data:image/png;base64,') +
+      png.toString('base64');
 
     // The built template leaves each container empty: <div id="..." ...></div>
     const re = new RegExp(`(<div id="${box.id}"[^>]*>)(\\s*)(</div>)`);
