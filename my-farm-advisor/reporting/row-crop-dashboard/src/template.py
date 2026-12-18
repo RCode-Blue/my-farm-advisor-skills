@@ -488,7 +488,7 @@ def render_html(
         drainage_profiles: optional area-weighted drainage composition per field
         soil_constraints: optional transparent SSURGO constraint profile
         field_brief: optional grower brief; when set, the brief leads the page
-            and the existing sections move into a collapsible appendix
+            and the existing sections follow on the same page
         brief_style: "trends" (default, Trends + KPIs) or "brief" (previous
             brief variant)
 
@@ -1004,28 +1004,19 @@ def render_html(
             body.trends-page { background: #fff; }
         }
 
-        details.appendix {
+        .appendix-body {
             background: white;
             border-radius: 8px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-            margin-bottom: 2rem;
+            margin: 1rem 0 2rem;
+            padding: 1.5rem 1.5rem 0.5rem;
         }
-        details.appendix > summary {
-            cursor: pointer;
-            padding: 1rem 1.5rem;
-            font-weight: 600;
-            font-size: 1.1rem;
-            color: var(--primary-color);
-        }
-        details.appendix[open] > summary { border-bottom: 1px solid #e5e5e5; }
-        .appendix-body { padding: 1.5rem 1.5rem 0.5rem; }
         .methods-list { margin: 0; padding-left: 1.2rem; line-height: 1.6; font-size: 0.92rem; }
         @media print {
             .brief { margin-top: 0; }
             .brief-card, .brief-kpis, .figure-card { break-inside: avoid; box-shadow: none; }
             .figure-card:hover { transform: none; }
-            details.appendix { break-before: page; box-shadow: none; }
-            details.appendix > summary { list-style: none; }
+            .appendix-body { box-shadow: none; }
         }
 
         /* ----- SSURGO soil constraints ----- */
@@ -2010,25 +2001,21 @@ def render_html(
     if field_brief and brief_style == "trends":
         main_body_html = (
             _build_trends_html(field_brief)
-            + '<details class="appendix" id="appendix">'
-            + '<summary>Field detail, soil data, and methods</summary>'
-            + '<div class="appendix-body">'
+            + '<div class="appendix-body" id="appendix">'
             + _build_brief_drainage_loss_html(field_brief)
             + _build_brief_drainage_mix_html(field_brief)
             + detail_sections_html
             + _build_methods_html(narrative)
-            + "</div></details>"
+            + "</div>"
         )
     elif field_brief:
         main_body_html = (
             _build_field_brief_html(field_brief)
-            + '<details class="appendix" id="appendix">'
-            + '<summary>Field detail, soil data, and methods</summary>'
-            + '<div class="appendix-body">'
+            + '<div class="appendix-body" id="appendix">'
             + _build_brief_drainage_mix_html(field_brief)
             + detail_sections_html
             + _build_methods_html(narrative)
-            + "</div></details>"
+            + "</div>"
         )
     else:
         main_body_html = narrative_html + detail_sections_html
@@ -2432,26 +2419,10 @@ def render_html(
         renderFigure('trends_canopy', 'fig-trends-canopy');
         renderFigure('trends_rain', 'fig-trends-rain');
 
-        const appendix = document.getElementById('appendix');
-        if (appendix) {{
-            appendix.addEventListener('toggle', () => {{
-                if (!appendix.open) return;
-                appendix.querySelectorAll('.js-plotly-plot').forEach(el => Plotly.Plots.resize(el));
-            }});
-            // Print the brief followed by the full appendix.
-            let openedForPrint = false;
-            window.addEventListener('beforeprint', () => {{
-                if (!appendix.open) {{
-                    appendix.open = true;
-                    openedForPrint = true;
-                }}
-                appendix.querySelectorAll('.js-plotly-plot').forEach(el => Plotly.Plots.resize(el));
-            }});
-            window.addEventListener('afterprint', () => {{
-                if (openedForPrint) appendix.open = false;
-                openedForPrint = false;
-            }});
-        }}
+        // Everything is on one page; resize figures before printing.
+        window.addEventListener('beforeprint', () => {{
+            document.querySelectorAll('.js-plotly-plot').forEach(el => Plotly.Plots.resize(el));
+        }});
 
         function initTextureControls() {{
             const depthSelect = document.getElementById('texture-depth-select');
