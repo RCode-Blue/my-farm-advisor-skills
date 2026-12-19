@@ -32,8 +32,16 @@ This dashboard is built for growers managing multiple fields, showing field-to-f
    - Precipitation, GDD, temperature vs field outcomes
    - Metric units throughout (mm, cm, °C, cmol(+)/kg, g/cm³)
 
-3. **Field Map** (Geospatial)
-   - Choropleth colored by SSURGO Suitability (custom) or Risk Index
+3. **Field Map** (Geospatial, left 50% column)
+   - One combined dropdown: field metrics (story layer, SSURGO Suitability,
+     Field Risk Index) and soil attributes (series, texture, drainage, clay,
+     silt, sand, organic matter, pH, AWC, CEC)
+   - Right 50% column is a scrollable panel matched to the map height:
+     Climate Context (single combined chart: precipitation line, GDD bars,
+     heat-day bars) on top with NDVI Variability stacked below it
+   - A full-width Field Details panel sits below the 50/50 row; click a field
+     to populate it (soil summary, depth profile, horizon table, restrictions,
+     CSV)
    - GeoJSON inline plus an embedded satellite backdrop; no external requests or tokens at view time
 
 4. **SSURGO Suitability (custom)** (Soil/Sustainability)

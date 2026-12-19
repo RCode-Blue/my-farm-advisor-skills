@@ -122,17 +122,24 @@ directory. The file is self-contained and works offline.
 
 ### **Dashboard Components**
 
-1. **NDVI Variability** (exploratory)
+1. **Field Map** (geospatial, left 50% column)
+   - Interactive map with one combined dropdown: field-metric layers (story
+     layer, SSURGO Suitability, Field Risk Index) plus soil-attribute layers
+     (soil series, texture, drainage, clay, silt, sand, organic matter, pH,
+     AWC, CEC)
+   - Hover for details
+
+2. **Climate Context** (right 50% column, top; scrollable panel matched to map height)
+   - Single combined chart: precipitation line, GDD bars, heat-day bars
+   - Farm-level weather backdrop
+
+3. **NDVI Variability** (right 50% column, below Climate Context)
    - Field×year heatmap of growing-season composite means (not crop-adjusted)
    - Identify stress and anomalies; compare fields within a season, not across years
 
-2. **Climate Context** (exploratory)
-   - Growing-season precipitation, GDD, heat days
-   - Farm-level weather backdrop
-
-3. **Field Map** (geospatial)
-   - Interactive choropleth (Risk ⇄ Soil toggle)
-   - Click to zoom; hover for details
+   **Field Details** (full width, below the 50/50 row)
+   - Click a field on the map to load its SSURGO soil summary, depth profile,
+     horizon table, restrictions, and CSV
 
 4. **SSURGO Suitability (custom)**
    - Stacked components: OM, AWC, CEC, drainage, pH, erosion
@@ -145,10 +152,6 @@ directory. The file is self-contained and works offline.
 6. **USDA Soil Texture Triangle** (full width)
    - Canonical 12-class pastel triangle
    - Field averages + per-field horizon dropdown
-
-7. **SSURGO Soil Detail** (full width)
-   - Per-field summary, series/metric soil-type map, soil-pit depth profile
-   - Horizon table, restrictions, and CSV download
 
 ### **Scoring System**
 

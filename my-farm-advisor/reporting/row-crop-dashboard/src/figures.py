@@ -176,10 +176,13 @@ def fig_ndvi_variability(
     # Layout
     fig.update_xaxes(title_text="Year", row=1, col=1)
     fig.update_yaxes(title_text="Field", row=1, col=1)
+    # The bar subplot shares the heatmap's field order, so repeating the
+    # labels on the right would collide with the colorbar at narrow widths.
+    fig.update_yaxes(showticklabels=False, row=1, col=2)
     fig.update_xaxes(title_text="Mean NDVI", row=1, col=2)
 
     fig.update_layout(
-        title="NDVI Variability by Field and Season (2021–2025)",
+        title="NDVI Variability (2021–2025)",
         height=400 + len(field_ids) * 15,
         showlegend=False,
     )
@@ -191,10 +194,14 @@ def fig_climate_context(
     fields: list, weather_data: dict, region_config
 ) -> Optional[go.Figure]:
     """
-    Growing-season precipitation + GDD vs year.
+    Combined growing-season climate chart: precipitation, GDD and heat days.
+
+    Single figure for the Climate Context card:
+      - GDD bars on the left axis
+      - Heat-day bars on the right axis (offset alongside the GDD bars)
+      - Precipitation line on an outer right axis
 
     Exploratory visual #2: farm-level climate context (not field-level).
-    Precip bars + GDD line. Heat days now in separate chart below.
 
     Returns:
         Plotly Figure or None if data missing
@@ -203,7 +210,6 @@ def fig_climate_context(
         logger.warning("No weather data for fig_climate_context")
         return None
 
-    # Aggregate by year across fields
     sample_field = fields[0]["field_id"]
     if sample_field not in weather_data or "by_year" not in weather_data[sample_field]:
         logger.warning("No by_year weather data available")
@@ -218,100 +224,100 @@ def fig_climate_context(
     years = [x["year"] for x in by_year_sorted]
     precips = [x["precip_mm"] for x in by_year_sorted]
     gdds = [x["gdd"] for x in by_year_sorted]
+    heat_days = [x.get("heat_days", 0) for x in by_year_sorted]
     gdd_unit = weather_data[sample_field].get("gdd_unit", "°C")
+
+    bar_width = 0.34
+    bar_offset = 0.19
+    gdd_x = [y - bar_offset for y in years]
+    heat_x = [y + bar_offset for y in years]
 
     fig = go.Figure()
 
-    # Bars: precipitation
+    # Bars: GDD (left axis)
     fig.add_trace(
         go.Bar(
-            x=years,
-            y=precips,
-            name="Precipitation",
-            marker=dict(color="steelblue"),
-            yaxis="y1",
-            hovertemplate="Year %{x}: %{y:.1f} mm<extra></extra>"
+            x=gdd_x,
+            y=gdds,
+            width=bar_width,
+            name=f"Growing Degree Days ({gdd_unit})",
+            marker=dict(color="orange"),
+            yaxis="y",
+            customdata=years,
+            hovertemplate="Year %{customdata}: %{y:.0f} " + gdd_unit + "<extra></extra>",
         )
     )
 
-    # Line: GDD (secondary axis)
+    # Bars: heat days (right axis)
+    fig.add_trace(
+        go.Bar(
+            x=heat_x,
+            y=heat_days,
+            width=bar_width,
+            name="Heat Days (T > 32°C)",
+            marker=dict(color="#e74c3c"),
+            yaxis="y2",
+            customdata=years,
+            hovertemplate="Year %{customdata}: %{y:.0f} days<extra></extra>",
+        )
+    )
+
+    # Line: precipitation (outer right axis)
     fig.add_trace(
         go.Scatter(
             x=years,
-            y=gdds,
-            name=f"Growing Degree Days ({gdd_unit})",
-            line=dict(color="orange", width=3),
-            yaxis="y2",
+            y=precips,
+            name="Precipitation (mm)",
             mode="lines+markers",
-            hovertemplate="Year %{x}: %{y:.0f} " + gdd_unit + "<extra></extra>"
+            line=dict(color="steelblue", width=3),
+            marker=dict(size=8, color="white", line=dict(color="steelblue", width=2)),
+            yaxis="y3",
+            hovertemplate="Year %{x}: %{y:.1f} mm<extra></extra>",
         )
     )
 
-    # Layout with dual y-axes (GDD and precip only)
     fig.update_layout(
-        title="Farm-Level Climate Context: Growing Season (2021–2025)",
-        xaxis=dict(title="Year"),
-        yaxis=dict(title="Precipitation (mm)", side="left"),
-        yaxis2=dict(title=f"Growing Degree Days ({gdd_unit})", overlaying="y", side="right"),
+        title="Growing Season Climate (2021–2025)",
+        xaxis=dict(
+            title="Year",
+            tickmode="array",
+            tickvals=years,
+            range=[min(years) - 0.65, max(years) + 0.65],
+            domain=[0, 0.82],
+        ),
+        yaxis=dict(
+            title=dict(text=f"Growing Degree Days ({gdd_unit})", font=dict(size=11)),
+            side="left",
+            range=[0, max(gdds) * 1.15],
+            dtick=500,
+            tickfont=dict(size=11),
+        ),
+        yaxis2=dict(
+            title=dict(text="Heat Days (T > 32°C)", font=dict(size=11)),
+            overlaying="y",
+            side="right",
+            anchor="free",
+            position=0.84,
+            range=[0, max(heat_days) * 1.15],
+            dtick=10,
+            tickfont=dict(size=11),
+            showgrid=False,
+        ),
+        yaxis3=dict(
+            title=dict(text="Precipitation (mm)", font=dict(size=11)),
+            overlaying="y",
+            side="right",
+            anchor="free",
+            position=1.0,
+            range=[0, max(precips) * 1.2],
+            dtick=100,
+            tickfont=dict(size=11),
+            showgrid=False,
+        ),
+        margin=dict(l=60, r=85, t=85, b=135),
         hovermode="x unified",
-        height=400,
-        legend=dict(orientation="h", yanchor="top", y=-0.2, xanchor="center", x=0.5),
-    )
-
-    return fig
-
-
-def fig_climate_heat_days(
-    fields: list, weather_data: dict, region_config
-) -> Optional[go.Figure]:
-    """
-    Heat stress indicator: days with T > 32°C vs year.
-
-    Small supplementary chart showing heat-day frequency by year.
-    Standalone axis (no sharing with GDD) for clarity.
-
-    Returns:
-        Plotly Figure or None if data missing
-    """
-    if not weather_data or not fields:
-        logger.warning("No weather data for fig_climate_heat_days")
-        return None
-
-    sample_field = fields[0]["field_id"]
-    if sample_field not in weather_data or "by_year" not in weather_data[sample_field]:
-        logger.warning("No by_year weather data available")
-        return None
-
-    by_year = weather_data[sample_field]["by_year"]
-    if not by_year:
-        return None
-
-    by_year_sorted = sorted(by_year, key=lambda x: x["year"])
-
-    years = [x["year"] for x in by_year_sorted]
-    heat_days = [x["heat_days"] for x in by_year_sorted]
-
-    fig = go.Figure()
-
-    # Bars: heat days
-    fig.add_trace(
-        go.Bar(
-            x=years,
-            y=heat_days,
-            name="Heat Days (T > 32°C)",
-            marker=dict(color="#e74c3c"),
-            hovertemplate="Year %{x}: %{y:.0f} days<extra></extra>"
-        )
-    )
-
-    # Layout: single y-axis, compact height
-    fig.update_layout(
-        title="Heat Stress: Days Above 32°C",
-        xaxis=dict(title="Year"),
-        yaxis=dict(title="Heat Days", side="left"),
-        hovermode="x unified",
-        height=280,
-        showlegend=False,
+        height=430,
+        legend=dict(orientation="h", yanchor="top", y=-0.34, xanchor="center", x=0.5),
     )
 
     return fig

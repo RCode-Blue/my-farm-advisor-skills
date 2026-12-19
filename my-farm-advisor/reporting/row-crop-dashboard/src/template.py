@@ -559,17 +559,40 @@ def render_html(
         logger.warning("Could not build map basemap: %s", exc)
         basemap = None
 
-    # Layer choices for the field-map header dropdown (populated server-side
-    # so the options are present even before the script runs).
+    # Layer choices for the combined field/soil map dropdown (populated
+    # server-side so the options are present even before the script runs).
+    # Field-metric layers come from the Plotly updatemenu; the soil-attribute
+    # layers mirror the former soil-type map dropdown.
     field_map_layer_options = ""
     fm_payload = figures_payload.get("field_map") or {}
     fm_menus = ((fm_payload.get("layout") or {}).get("updatemenus") or [])
     fm_buttons = (fm_menus[0].get("buttons") or []) if fm_menus else []
-    for index, button in enumerate(fm_buttons):
-        label = button.get("label") or "Layer"
+    if fm_buttons:
+        field_map_layer_options += '<optgroup label="Field metrics">'
+        for index, button in enumerate(fm_buttons):
+            label = button.get("label") or "Layer"
+            field_map_layer_options += (
+                f'<option value="field:{index}">{html_escape(str(label))}</option>'
+            )
+        field_map_layer_options += "</optgroup>"
+    soil_layer_choices = [
+        ("series", "Soil series"),
+        ("texture", "Texture class"),
+        ("drainage", "Drainage class"),
+        ("clay", "Clay %"),
+        ("silt", "Silt %"),
+        ("sand", "Sand %"),
+        ("om", "Organic matter %"),
+        ("ph", "pH"),
+        ("awc", "AWC"),
+        ("cec", "CEC"),
+    ]
+    field_map_layer_options += '<optgroup label="Soil attributes">'
+    for metric, label in soil_layer_choices:
         field_map_layer_options += (
-            f'<option value="{index}">{html_escape(str(label))}</option>'
+            f'<option value="soil:{metric}">{html_escape(label)}</option>'
         )
+    field_map_layer_options += "</optgroup>"
 
     # Soil texture and SSURGO detail payloads (JSON for the client renderers).
     soil_detail = _build_soil_detail(
@@ -588,6 +611,9 @@ def render_html(
             flex-wrap: wrap;
         }
         .card-head-flex h3 { margin: 0; }
+        #fig-map {
+            min-height: 0;
+        }
         #fig-map svg {
             display: block;
             width: 100%;
@@ -597,6 +623,57 @@ def render_html(
         }
         #fig-map path { transition: fill-opacity 0.15s; }
         #fig-map path:hover { fill-opacity: 1; }
+        #fig-map path[data-field] { cursor: pointer; }
+        #fig-map path.selected {
+            stroke: #17324d;
+            stroke-width: 2.6;
+            fill-opacity: 1;
+        }
+        #fig-map-legend:empty { display: none; }
+        .field-detail-card .figure-card-header { padding: 0.85rem 1rem; }
+        .field-detail-card .figure-card-header h3 { font-size: 1.05rem; }
+        .field-detail-card .soil-control {
+            gap: 0.3rem;
+            font-size: 0.78rem;
+        }
+        .field-detail-card .soil-control select {
+            max-width: 220px;
+            padding: 0.22rem 0.35rem;
+            font-size: 0.78rem;
+        }
+        .field-detail-card .btn-sm {
+            padding: 0.28rem 0.45rem;
+            font-size: 0.76rem;
+        }
+        .field-detail-card .btn-download:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+        .field-detail-card .figure-card-body { padding: 1rem 1.1rem; }
+        .field-detail-card .soil-summary {
+            grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+            gap: 0.55rem;
+            margin-bottom: 0.9rem;
+        }
+        .field-detail-card .soil-panel {
+            padding: 0.75rem;
+            margin-bottom: 0.75rem;
+        }
+        .field-detail-card .soil-panel h4 {
+            font-size: 0.9rem;
+            margin-bottom: 0.45rem;
+        }
+        .field-detail-card .soil-panel-head h4 { margin: 0; }
+        .field-detail-card .soil-table-wrap { max-height: 320px; }
+        .field-detail-card .soil-restriction-table { font-size: 0.82rem; }
+        .field-detail-card .soil-column { width: 106px; flex: 0 0 106px; }
+        .field-detail-card .soil-depth-axis { width: 38px; flex: 0 0 38px; }
+        .field-detail-empty {
+            color: #6c757d;
+            font-size: 0.88rem;
+            line-height: 1.5;
+            padding: 1rem 0.25rem;
+        }
         .soil-control {
             display: flex;
             align-items: center;
@@ -781,7 +858,6 @@ def render_html(
             color: #1e3a5f;
             height: 2.5rem;
             line-height: 1.15;
-            overflow: hidden;
         }
         .soil-column-title small {
             display: block;
@@ -806,7 +882,6 @@ def render_html(
             align-items: center;
             justify-content: center;
             text-align: center;
-            overflow: hidden;
             padding: 0 2px;
             text-shadow: 0 0 2px rgba(0,0,0,0.65);
             flex-shrink: 0;
@@ -1137,87 +1212,66 @@ def render_html(
     """
 
     soil_card_html = """
-        <div class="figure-card">
+        <div class="figure-card field-detail-card">
             <div class="figure-card-header">
                 <div class="card-head-flex">
-                    <h3>🧪 SSURGO Soil Detail</h3>
+                    <h3>🔍 Field Details</h3>
                     <div class="soil-control">
                         <label for="soil-field-select">Field</label>
                         <select id="soil-field-select"></select>
                         <button id="soil-csv-btn" class="btn btn-sm btn-download" type="button">
-                            ⬇️ Download CSV
+                            ⬇️ CSV
                         </button>
                     </div>
                 </div>
             </div>
             <div class="figure-card-body">
-                <div id="soil-summary" class="soil-summary"></div>
+                <div id="field-detail-empty" class="field-detail-empty">
+                    Click a field on the map (or choose a field from the dropdown) to see
+                    its SSURGO soil summary, depth profile, horizon table, and restrictions.
+                </div>
+                <div id="field-detail-body" style="display:none;">
+                    <div id="soil-summary" class="soil-summary"></div>
 
-                <div class="row soil-row">
-                    <div class="col-lg-6">
-                        <div class="soil-panel">
-                            <div class="soil-panel-head">
-                                <h4>🗺️ Soil-type map</h4>
-                                <select id="soil-map-metric" aria-label="Soil map color">
-                                    <option value="series">Soil series</option>
-                                    <option value="texture">Texture class</option>
-                                    <option value="drainage">Drainage class</option>
-                                    <option value="clay">Clay %</option>
-                                    <option value="silt">Silt %</option>
-                                    <option value="sand">Sand %</option>
-                                    <option value="om">Organic matter %</option>
-                                    <option value="ph">pH</option>
-                                    <option value="awc">AWC</option>
-                                    <option value="cec">CEC</option>
-                                </select>
-                            </div>
-                            <div id="soil-map" class="soil-map"></div>
-                            <div id="soil-map-legend" class="soil-map-legend"></div>
+                    <div class="soil-panel">
+                        <div class="soil-panel-head">
+                            <h4>🕳️ Soil-pit depth profile</h4>
+                            <select id="soil-attr" aria-label="Profile color attribute">
+                                <option value="clay">Clay %</option>
+                                <option value="silt">Silt %</option>
+                                <option value="sand">Sand %</option>
+                                <option value="om">Organic matter %</option>
+                                <option value="ph">pH</option>
+                                <option value="awc">AWC</option>
+                                <option value="cec">CEC</option>
+                            </select>
+                        </div>
+                        <div id="soil-profile" class="soil-profile"></div>
+                        <div id="soil-profile-legend" class="soil-map-legend"></div>
+                    </div>
+
+                    <div class="soil-panel">
+                        <h4>📋 Horizon detail</h4>
+                        <div class="soil-table-wrap">
+                            <table id="soil-horizon-table" class="score-table"></table>
                         </div>
                     </div>
-                    <div class="col-lg-6">
-                        <div class="soil-panel">
-                            <div class="soil-panel-head">
-                                <h4>🕳️ Soil-pit depth profile</h4>
-                                <select id="soil-attr" aria-label="Profile color attribute">
-                                    <option value="clay">Clay %</option>
-                                    <option value="silt">Silt %</option>
-                                    <option value="sand">Sand %</option>
-                                    <option value="om">Organic matter %</option>
-                                    <option value="ph">pH</option>
-                                    <option value="awc">AWC</option>
-                                    <option value="cec">CEC</option>
-                                </select>
-                            </div>
-                            <div id="soil-profile" class="soil-profile"></div>
-                            <div id="soil-profile-legend" class="soil-map-legend"></div>
-                        </div>
+
+                    <div class="soil-panel">
+                        <h4>🚧 Restrictions</h4>
+                        <div id="soil-restrictions"></div>
                     </div>
-                </div>
 
-                <div class="soil-panel soil-row">
-                    <h4>📋 Horizon detail</h4>
-                    <div class="soil-table-wrap">
-                        <table id="soil-horizon-table" class="score-table"></table>
-                    </div>
+                    <small class="text-muted" style="display:block;margin-top:0.6rem;">
+                        Source: USDA SSURGO map units, components, and horizons joined to field
+                        boundaries. Drainage and dominant soil are area-weighted across the
+                        field's map units and components, so a field can contain several
+                        drainage classes. Depth values are centimetres (cm). Summary tiles use
+                        the same depth basis as the constraint table: surface properties over
+                        0–30 cm, AWC as total water to 200 cm, and CEC as a full-profile
+                        horizon average.
+                    </small>
                 </div>
-
-                <div class="soil-panel">
-                    <h4>🚧 Restrictions</h4>
-                    <div id="soil-restrictions"></div>
-                </div>
-
-                <small class="text-muted" style="display:block;margin-top:0.9rem;">
-                    Source: USDA SSURGO map units, components, and horizons joined to field
-                    boundaries. Drainage and dominant soil are area-weighted across the field's
-                    map units and components, so a field can contain several drainage classes.
-                    "All fields" shows the farm-wide soil-type map, drawn over an embedded
-                    satellite backdrop; choose a single field for the depth profile, horizon
-                    table, and CSV. Depth values are centimetres (cm).
-                    Summary tiles use the same depth basis as the constraint table: surface
-                    properties over 0–30 cm, AWC as total water to 200 cm, and CEC as a
-                    full-profile horizon average.
-                </small>
             </div>
         </div>
     """
@@ -1238,8 +1292,8 @@ def render_html(
                     A red cell is a constraint to investigate, not a weighted score. The
                     primary limiting factor is the worst-rated indicator; ties use a fixed
                     triage order (drainage, organic matter, available water, pH, erosion,
-                    CEC, bulk density). Texture and bulk density are shown in the SSURGO
-                    Soil Detail card below.
+                    CEC, bulk density). Texture and bulk density are shown in the
+                    Field Details panel below the field map.
                 </small>
                 <div class="row" style="margin-top:1rem;">
                     <div class="col-lg-7">
@@ -1303,7 +1357,6 @@ def render_html(
 
         const fieldSelect = document.getElementById('soil-field-select');
         const attrSelect = document.getElementById('soil-attr');
-        const mapMetricSelect = document.getElementById('soil-map-metric');
 
         // Stable series colors across every field and every map render.
         const seriesIndex = {};
@@ -1383,7 +1436,10 @@ def render_html(
         }
 
         function buildFieldSelect() {
-            const options = ['<option value="__all__">All fields (farm)</option>'];
+            const options = [
+                '<option value="">Select a field…</option>',
+                '<option value="__all__">All fields (farm)</option>'
+            ];
             soilDetail.order.forEach(function(fid) {
                 options.push('<option value="' + escapeHtml(fid) + '">' + escapeHtml(fid) + '</option>');
             });
@@ -1468,72 +1524,7 @@ def render_html(
             walk(geometry.coordinates || []);
         }
 
-        function renderSoilMap(id) {
-            const metric = mapMetricSelect.value;
-            const features = featuresFor(id);
-            const mapEl = document.getElementById('soil-map');
-            const legendEl = document.getElementById('soil-map-legend');
-
-            if (!features.length) {
-                mapEl.innerHTML = '<p class="soil-empty">No soil polygons available for this field.</p>';
-                legendEl.innerHTML = '';
-                return;
-            }
-
-            let minLon = Infinity, maxLon = -Infinity;
-            let minLat = Infinity, maxLat = -Infinity;
-            features.forEach(function(feature) {
-                eachCoord(feature.geometry, function(coord) {
-                    if (coord[0] < minLon) minLon = coord[0];
-                    if (coord[0] > maxLon) maxLon = coord[0];
-                    if (coord[1] < minLat) minLat = coord[1];
-                    if (coord[1] > maxLat) maxLat = coord[1];
-                });
-            });
-            if (!isFinite(minLon) || !isFinite(minLat)) {
-                mapEl.innerHTML = '<p class="soil-empty">Soil polygon coordinates unavailable.</p>';
-                legendEl.innerHTML = '';
-                return;
-            }
-
-            const W = 640;
-            const H = 380;
-            const PAD = 18;
-            const midLat = (minLat + maxLat) / 2;
-            const lonScale = Math.max(Math.cos(midLat * Math.PI / 180), 0.01);
-            const width = Math.max((maxLon - minLon) * lonScale, 1e-9);
-            const height = Math.max(maxLat - minLat, 1e-9);
-            const scale = Math.min((W - 2 * PAD) / width, (H - 2 * PAD) / height);
-            const offsetX = (W - width * scale) / 2;
-            const offsetY = (H - height * scale) / 2;
-
-            function project(coord) {
-                return [
-                    offsetX + (coord[0] - minLon) * lonScale * scale,
-                    H - (offsetY + (coord[1] - minLat) * scale)
-                ];
-            }
-
-            function pathFor(geometry) {
-                if (!geometry) return '';
-                const polygons = geometry.type === 'Polygon'
-                    ? [geometry.coordinates]
-                    : (geometry.type === 'MultiPolygon' ? geometry.coordinates : []);
-                const parts = [];
-                polygons.forEach(function(polygon) {
-                    (polygon || []).forEach(function(ring) {
-                        if (!ring || ring.length < 3) return;
-                        const points = ring.map(project);
-                        const commands = points.map(function(point, index) {
-                            return (index === 0 ? 'M' : 'L') +
-                                point[0].toFixed(2) + ' ' + point[1].toFixed(2);
-                        });
-                        parts.push(commands.join(' ') + ' Z');
-                    });
-                });
-                return parts.join(' ');
-            }
-
+        function soilStyleFor(metric, features) {
             const properties = features.map(function(feature) {
                 return feature.properties || {};
             });
@@ -1619,58 +1610,7 @@ def render_html(
                 }
             }
 
-            const svgParts = [
-                '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Soil-type map">'
-            ];
-            const basemap = soilDetail.basemap;
-            if (basemap && basemap.uri && basemap.bounds) {
-                const b = basemap.bounds;
-                const topLeft = project([b[0], b[3]]);
-                const bottomRight = project([b[2], b[1]]);
-                const imgW = bottomRight[0] - topLeft[0];
-                const imgH = bottomRight[1] - topLeft[1];
-                if (imgW > 0 && imgH > 0) {
-                    svgParts.push('<image href="' + basemap.uri +
-                        '" x="' + topLeft[0].toFixed(2) +
-                        '" y="' + topLeft[1].toFixed(2) +
-                        '" width="' + imgW.toFixed(2) +
-                        '" height="' + imgH.toFixed(2) +
-                        '" opacity="0.8" preserveAspectRatio="none"/>');
-                }
-            } else {
-                svgParts.push('<rect x="0" y="0" width="' + W +
-                    '" height="' + H + '" fill="#f1f2ec"/>');
-            }
-            features.forEach(function(feature) {
-                const props = feature.properties || {};
-                const path = pathFor(feature.geometry);
-                if (!path) return;
-                const fill = colorFor(props);
-                const titleLines = [props.compname || 'Unknown soil'];
-                if (id === '__all__' && props.field_id) titleLines.push('Field ' + props.field_id);
-                if (props.texture) titleLines.push('Texture: ' + props.texture);
-                if (props.share != null) titleLines.push('Share of field: ' + props.share + '%');
-                if (props.clay != null) {
-                    titleLines.push('Clay ' + props.clay + '% · Silt ' + props.silt +
-                        '% · Sand ' + props.sand + '%');
-                }
-                if (props.om != null) titleLines.push('OM ' + props.om + '% · pH ' + props.ph);
-                if (props.awc != null) titleLines.push('AWC ' + props.awc + ' cm/cm · CEC ' + props.cec + ' cmol(+)/kg');
-                svgParts.push('<path d="' + path + '" fill="' + fill +
-                    '" fill-opacity="0.88" fill-rule="evenodd" stroke="#ffffff" ' +
-                    'stroke-width="0.6">' +
-                    '<title>' + escapeHtml(titleLines.join('\\n')) + '</title></path>');
-            });
-            if (basemap && basemap.attribution) {
-                svgParts.push('<text x="' + (W - 6) + '" y="' + (H - 6) +
-                    '" text-anchor="end" font-size="9" fill="#ffffff" ' +
-                    'stroke="#1b1b1b" stroke-width="1.8" stroke-opacity="0.6" ' +
-                    'paint-order="stroke" pointer-events="none">' +
-                    escapeHtml(basemap.attribution) + '</text>');
-            }
-            svgParts.push('</svg>');
-            mapEl.innerHTML = svgParts.join('');
-            legendEl.innerHTML = legendHtml;
+            return { colorFor: colorFor, legendHtml: legendHtml };
         }
 
         function componentsFor(rows) {
@@ -1863,6 +1803,7 @@ def render_html(
 
         function downloadSoilCsv() {
             const id = fieldSelect.value;
+            if (!id) return;
             const header = [
                 'field_id', 'component', 'map_unit', 'component_pct', 'drainage',
                 'top_cm', 'bottom_cm', 'thickness_cm', 'texture', 'clay_pct',
@@ -1893,306 +1834,434 @@ def render_html(
 
         function updateSoilDetail() {
             const id = fieldSelect.value;
+            const emptyEl = document.getElementById('field-detail-empty');
+            const bodyEl = document.getElementById('field-detail-body');
+            const csvBtn = document.getElementById('soil-csv-btn');
+            if (!id) {
+                if (emptyEl) emptyEl.style.display = '';
+                if (bodyEl) bodyEl.style.display = 'none';
+                if (csvBtn) csvBtn.disabled = true;
+                updateMapSelection();
+                return;
+            }
+            if (emptyEl) emptyEl.style.display = 'none';
+            if (bodyEl) bodyEl.style.display = '';
+            if (csvBtn) csvBtn.disabled = false;
             renderSoilSummary(id);
-            renderSoilMap(id);
             renderSoilProfile(id);
             renderHorizonTable(id);
             renderRestrictions(id);
+            updateMapSelection();
         }
 
-        function renderFieldMap() {
-            const el = document.getElementById('fig-map');
-            if (!el) return;
-            const fig = (typeof figuresData !== 'undefined') ? figuresData.field_map : null;
-            const select = document.getElementById('field-map-layer');
-            if (!fig || !fig.data || !fig.data.length) {
-                el.innerHTML = '<p class="figure-fallback">Figure unavailable for this grower.</p>';
-                return;
-            }
-            const menus = (fig.layout && fig.layout.updatemenus) || [];
-            const buttons = (menus[0] && menus[0].buttons) || [];
-            const layers = [];
-            buttons.forEach(function(btn) {
-                const args = btn.args || [];
-                const visible = (args[0] && args[0].visible) || [];
-                for (let i = 0; i < fig.data.length; i++) {
-                    const trace = fig.data[i];
-                    if (visible[i] && trace.type === 'choropleth') {
-                        layers.push({ label: btn.label || trace.name || 'Layer', trace: trace });
-                        break;
-                    }
+        const SOIL_LAYER_TITLES = {
+            series: 'Soil series', texture: 'Texture class', drainage: 'Drainage class',
+            clay: 'Clay %', silt: 'Silt %', sand: 'Sand %', om: 'Organic matter %',
+            ph: 'pH', awc: 'AWC', cec: 'CEC'
+        };
+
+        function mapParseColor(value) {
+            if (!value) return [128, 128, 128];
+            const text = String(value).trim();
+            if (text.charAt(0) === '#') {
+                let hex = text.substring(1);
+                if (hex.length === 3) {
+                    hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
                 }
+                return [
+                    parseInt(hex.substring(0, 2), 16),
+                    parseInt(hex.substring(2, 4), 16),
+                    parseInt(hex.substring(4, 6), 16)
+                ];
+            }
+            const match = text.match(/rgba?\\(([^)]+)\\)/);
+            if (match) {
+                const parts = match[1].split(',').map(Number);
+                return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+            }
+            return [128, 128, 128];
+        }
+
+        function mapScaleColor(fraction, scale) {
+            if (!Array.isArray(scale) || !scale.length) return 'rgb(200,200,200)';
+            if (!Array.isArray(scale[0])) return 'rgb(200,200,200)';
+            const t = Math.max(0, Math.min(1, fraction));
+            let index = 0;
+            while (index < scale.length - 2 && t > scale[index + 1][0]) index += 1;
+            const low = scale[index];
+            const high = scale[index + 1] || low;
+            const span = (high[0] - low[0]) || 1;
+            const local = Math.max(0, Math.min(1, (t - low[0]) / span));
+            const a = mapParseColor(low[1]);
+            const b = mapParseColor(high[1]);
+            const channels = a.map(function(channel, i) {
+                return Math.round(channel + (b[i] - channel) * local);
             });
-            if (!layers.length) {
-                fig.data.forEach(function(trace) {
-                    if (trace.type === 'choropleth') {
-                        layers.push({ label: trace.name || 'Layer', trace: trace });
-                    }
+            return 'rgb(' + channels.join(',') + ')';
+        }
+
+        function mapExtentFor(features) {
+            let minLon = Infinity, maxLon = -Infinity;
+            let minLat = Infinity, maxLat = -Infinity;
+            features.forEach(function(feature) {
+                eachCoord(feature.geometry, function(coord) {
+                    if (coord[0] < minLon) minLon = coord[0];
+                    if (coord[0] > maxLon) maxLon = coord[0];
+                    if (coord[1] < minLat) minLat = coord[1];
+                    if (coord[1] > maxLat) maxLat = coord[1];
                 });
-            }
-            if (!layers.length) {
-                el.innerHTML = '<p class="figure-fallback">Figure unavailable for this grower.</p>';
-                return;
-            }
-            if (select) {
-                if (select.options.length !== layers.length) {
-                    select.innerHTML = layers.map(function(layer, i) {
-                        return '<option value="' + i + '">' +
-                            escapeHtml(layer.label) + '</option>';
-                    }).join('');
-                }
-                select.value = '0';
-            }
+            });
+            return [minLon, minLat, maxLon, maxLat];
+        }
 
-            const labelTrace = fig.data.find(function(trace) {
-                return trace.type === 'scattergeo' && trace.mode === 'text';
-            }) || { lon: [], lat: [], text: [] };
-            const basemap = soilDetail.basemap;
-
-            function parseColor(value) {
-                if (!value) return [128, 128, 128];
-                const text = String(value).trim();
-                if (text.charAt(0) === '#') {
-                    let hex = text.substring(1);
-                    if (hex.length === 3) {
-                        hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
-                    }
-                    return [
-                        parseInt(hex.substring(0, 2), 16),
-                        parseInt(hex.substring(2, 4), 16),
-                        parseInt(hex.substring(4, 6), 16)
-                    ];
-                }
-                const match = text.match(/rgba?\\(([^)]+)\\)/);
-                if (match) {
-                    const parts = match[1].split(',').map(Number);
-                    return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
-                }
-                return [128, 128, 128];
-            }
-
-            function scaleColor(fraction, scale) {
-                if (!Array.isArray(scale) || !scale.length) return 'rgb(200,200,200)';
-                if (!Array.isArray(scale[0])) return 'rgb(200,200,200)';
-                const t = Math.max(0, Math.min(1, fraction));
-                let index = 0;
-                while (index < scale.length - 2 && t > scale[index + 1][0]) index += 1;
-                const low = scale[index];
-                const high = scale[index + 1] || low;
-                const span = (high[0] - low[0]) || 1;
-                const local = Math.max(0, Math.min(1, (t - low[0]) / span));
-                const a = parseColor(low[1]);
-                const b = parseColor(high[1]);
-                const channels = a.map(function(channel, i) {
-                    return Math.round(channel + (b[i] - channel) * local);
+        function mapPathFor(geometry, project) {
+            if (!geometry) return '';
+            const polygons = geometry.type === 'Polygon'
+                ? [geometry.coordinates]
+                : (geometry.type === 'MultiPolygon' ? geometry.coordinates : []);
+            const parts = [];
+            polygons.forEach(function(polygon) {
+                (polygon || []).forEach(function(ring) {
+                    if (!ring || ring.length < 3) return;
+                    parts.push(ring.map(function(coord, index) {
+                        const pt = project(coord);
+                        return (index === 0 ? 'M' : 'L') +
+                            pt[0].toFixed(2) + ' ' + pt[1].toFixed(2);
+                    }).join(' ') + ' Z');
                 });
-                return 'rgb(' + channels.join(',') + ')';
-            }
+            });
+            return parts.join(' ');
+        }
 
-            function eachCoord(geometry, callback) {
-                if (!geometry) return;
-                function walk(node) {
-                    if (!Array.isArray(node)) return;
-                    if (typeof node[0] === 'number' && typeof node[1] === 'number') {
-                        callback(node);
-                        return;
-                    }
-                    node.forEach(walk);
-                }
-                walk(geometry.coordinates || []);
-            }
-
-            function pathFor(geometry, project) {
-                if (!geometry) return '';
-                const polygons = geometry.type === 'Polygon'
-                    ? [geometry.coordinates]
-                    : (geometry.type === 'MultiPolygon' ? geometry.coordinates : []);
-                const parts = [];
-                polygons.forEach(function(polygon) {
-                    (polygon || []).forEach(function(ring) {
-                        if (!ring || ring.length < 3) return;
-                        parts.push(ring.map(function(coord, index) {
-                            const pt = project(coord);
-                            return (index === 0 ? 'M' : 'L') +
-                                pt[0].toFixed(2) + ' ' + pt[1].toFixed(2);
-                        }).join(' ') + ' Z');
-                    });
-                });
-                return parts.join(' ');
-            }
-
-            function draw(layerIndex) {
-                const active = layers[layerIndex] || layers[0];
-                const trace = active.trace;
-                const features = (trace.geojson && trace.geojson.features) || [];
-                if (!features.length) {
-                    el.innerHTML = '<p class="figure-fallback">No field boundaries available.</p>';
-                    return;
-                }
-                let minLon = Infinity, maxLon = -Infinity;
-                let minLat = Infinity, maxLat = -Infinity;
-                features.forEach(function(feature) {
-                    eachCoord(feature.geometry, function(coord) {
-                        if (coord[0] < minLon) minLon = coord[0];
-                        if (coord[0] > maxLon) maxLon = coord[0];
-                        if (coord[1] < minLat) minLat = coord[1];
-                        if (coord[1] > maxLat) maxLat = coord[1];
-                    });
-                });
-                if (!isFinite(minLon) || !isFinite(minLat)) {
-                    el.innerHTML = '<p class="figure-fallback">Field coordinates unavailable.</p>';
-                    return;
-                }
-                const spanLon = Math.max(maxLon - minLon, 1e-9);
-                const spanLat = Math.max(maxLat - minLat, 1e-9);
-                const minLonV = minLon - spanLon * 0.08;
-                const maxLonV = maxLon + spanLon * 0.08;
-                const minLatV = minLat - spanLat * 0.08;
-                const maxLatV = maxLat + spanLat * 0.08;
-                const W = 760, H = 500, PAD = 16, LEGEND_W = 82;
-                const midLat = (minLat + maxLat) / 2;
-                const lonScale = Math.max(Math.cos(midLat * Math.PI / 180), 0.01);
-                const width = (maxLonV - minLonV) * lonScale;
-                const height = maxLatV - minLatV;
-                const availW = W - 2 * PAD - LEGEND_W;
-                const availH = H - 2 * PAD;
-                const scale = Math.min(availW / width, availH / height);
-                const offsetX = PAD + (availW - width * scale) / 2;
-                const offsetY = PAD + (availH - height * scale) / 2;
-                function project(coord) {
+        function mapProjectorFor(features) {
+            const extent = mapExtentFor(features);
+            if (!isFinite(extent[0]) || !isFinite(extent[1])) return null;
+            const minLon = extent[0], minLat = extent[1];
+            const maxLon = extent[2], maxLat = extent[3];
+            const spanLon = Math.max(maxLon - minLon, 1e-9);
+            const spanLat = Math.max(maxLat - minLat, 1e-9);
+            const minLonV = minLon - spanLon * 0.08;
+            const maxLonV = maxLon + spanLon * 0.08;
+            const minLatV = minLat - spanLat * 0.08;
+            const maxLatV = maxLat + spanLat * 0.08;
+            const W = 760, H = 500, PAD = 16, LEGEND_W = 82;
+            const midLat = (minLat + maxLat) / 2;
+            const lonScale = Math.max(Math.cos(midLat * Math.PI / 180), 0.01);
+            const width = (maxLonV - minLonV) * lonScale;
+            const height = maxLatV - minLatV;
+            const availW = W - 2 * PAD - LEGEND_W;
+            const availH = H - 2 * PAD;
+            const scale = Math.min(availW / width, availH / height);
+            const offsetX = PAD + (availW - width * scale) / 2;
+            const offsetY = PAD + (availH - height * scale) / 2;
+            return {
+                W: W, H: H, PAD: PAD, LEGEND_W: LEGEND_W,
+                project: function(coord) {
                     return [
                         offsetX + (coord[0] - minLonV) * lonScale * scale,
                         H - (offsetY + (coord[1] - minLatV) * scale)
                     ];
                 }
+            };
+        }
 
-                const zByLocation = {};
-                const cdByLocation = {};
-                (trace.locations || []).forEach(function(loc, i) {
-                    zByLocation[loc] = trace.z ? trace.z[i] : null;
-                    cdByLocation[loc] = trace.customdata ? trace.customdata[i] : null;
-                });
-                const zmin = trace.zmin == null ? 0 : Number(trace.zmin);
-                const zmax = trace.zmax == null ? 100 : Number(trace.zmax);
-                const span = (zmax - zmin) || 1;
-                const meta = trace.meta || {};
-                const digits = meta.digits == null ? 1 : Number(meta.digits);
-                const unit = meta.unit || '';
-                const scaleStops = trace.colorscale || [];
-
-                const parts = [];
-                parts.push('<svg viewBox="0 0 ' + W + ' ' + H +
-                    '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Field map">');
-                if (basemap && basemap.uri && basemap.bounds) {
-                    const b = basemap.bounds;
-                    const topLeft = project([b[0], b[3]]);
-                    const bottomRight = project([b[2], b[1]]);
-                    const imgW = bottomRight[0] - topLeft[0];
-                    const imgH = bottomRight[1] - topLeft[1];
-                    if (imgW > 0 && imgH > 0) {
-                        parts.push('<image href="' + basemap.uri + '" x="' +
-                            topLeft[0].toFixed(2) + '" y="' + topLeft[1].toFixed(2) +
-                            '" width="' + imgW.toFixed(2) + '" height="' + imgH.toFixed(2) +
-                            '" opacity="0.8" preserveAspectRatio="none"/>');
-                    }
-                } else {
-                    parts.push('<rect x="0" y="0" width="' + W + '" height="' + H +
-                        '" fill="#f1f2ec"/>');
+        function pushMapBasemap(parts, basemap, projector) {
+            if (basemap && basemap.uri && basemap.bounds) {
+                const b = basemap.bounds;
+                const topLeft = projector.project([b[0], b[3]]);
+                const bottomRight = projector.project([b[2], b[1]]);
+                const imgW = bottomRight[0] - topLeft[0];
+                const imgH = bottomRight[1] - topLeft[1];
+                if (imgW > 0 && imgH > 0) {
+                    parts.push('<image href="' + basemap.uri + '" x="' +
+                        topLeft[0].toFixed(2) + '" y="' + topLeft[1].toFixed(2) +
+                        '" width="' + imgW.toFixed(2) + '" height="' + imgH.toFixed(2) +
+                        '" opacity="0.8" preserveAspectRatio="none"/>');
+                    return;
                 }
-                features.forEach(function(feature) {
-                    const props = feature.properties || {};
-                    const fieldId = props.field_id || props.id || '';
-                    const path = pathFor(feature.geometry, project);
-                    if (!path) return;
-                    const zValue = zByLocation[fieldId];
-                    const fill = (zValue === null || zValue === undefined || isNaN(zValue))
-                        ? '#cfcfcf'
-                        : scaleColor((Number(zValue) - zmin) / span, scaleStops);
-                    const custom = cdByLocation[fieldId];
-                    let tooltip = fieldId + '\\n' + (trace.name || active.label) + ': ' +
-                        (zValue === null || zValue === undefined || isNaN(zValue)
-                            ? '—'
-                            : Number(zValue).toFixed(digits) + unit);
-                    if (custom !== null && custom !== undefined && custom !== '') {
-                        tooltip += meta.custom === 'rank'
-                            ? ' (rank ' + custom + ')'
-                            : ' (' + custom + ')';
-                    }
-                    parts.push('<path d="' + path + '" fill="' + fill +
-                        '" fill-opacity="0.86" fill-rule="evenodd" stroke="#ffffff" ' +
-                        'stroke-width="1.5" data-field="' + escapeHtml(fieldId) + '">' +
-                        '<title>' + escapeHtml(tooltip) + '</title></path>');
-                });
-                (labelTrace.lon || []).forEach(function(lon, i) {
-                    const lat = (labelTrace.lat || [])[i];
-                    const text = (labelTrace.text || [])[i];
-                    if (lat === undefined || !text) return;
-                    const pt = project([lon, lat]);
-                    parts.push('<text x="' + pt[0].toFixed(1) + '" y="' + pt[1].toFixed(1) +
-                        '" text-anchor="middle" dominant-baseline="middle" font-size="11" ' +
-                        'font-weight="700" fill="#ffffff" stroke="#17324d" ' +
-                        'stroke-width="2.6" paint-order="stroke" stroke-linejoin="round" ' +
-                        'pointer-events="none">' + escapeHtml(text) + '</text>');
-                });
-
-                // Vertical colorbar/legend on the right.
-                const barX = W - 64;
-                const barY = 56;
-                const barH = H - 130;
-                const barW = 14;
-                const gradStops = (Array.isArray(scaleStops) ? scaleStops : []).map(function(stop) {
-                    return '<stop offset="' + (Number(stop[0]) * 100).toFixed(1) +
-                        '%" stop-color="' + stop[1] + '"/>';
-                }).join('');
-                parts.push('<defs><linearGradient id="field-map-grad" x1="0" y1="1" x2="0" y2="0">' +
-                    gradStops + '</linearGradient></defs>');
-                parts.push('<rect x="' + barX + '" y="' + barY + '" width="' + barW +
-                    '" height="' + barH + '" fill="url(#field-map-grad)" stroke="#ffffff" ' +
-                    'stroke-width="1.2" rx="2"/>');
-                [0, 0.5, 1].forEach(function(frac) {
-                    const y = barY + barH * (1 - frac);
-                    const value = zmin + span * frac;
-                    const label = value.toFixed(frac === 0.5 && span <= 1 ? 2 : 0);
-                    parts.push('<line x1="' + (barX + barW) + '" x2="' + (barX + barW + 4) +
-                        '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) +
-                        '" stroke="#ffffff" stroke-width="1"/>');
-                    parts.push('<text x="' + (barX + barW + 7) + '" y="' + (y + 3).toFixed(1) +
-                        '" font-size="10" fill="#ffffff" stroke="#17324d" stroke-width="2" ' +
-                        'paint-order="stroke" stroke-linejoin="round">' + label + '</text>');
-                });
-                parts.push('<text x="' + PAD + '" y="' + (PAD + 12) + '" font-size="12" ' +
-                    'font-weight="700" fill="#ffffff" stroke="#17324d" stroke-width="2.6" ' +
-                    'paint-order="stroke" stroke-linejoin="round">' +
-                    escapeHtml(trace.name || active.label) + '</text>');
-                if (basemap && basemap.attribution) {
-                    parts.push('<text x="' + PAD + '" y="' + (H - 8) + '" font-size="9" ' +
-                        'fill="#ffffff" stroke="#1b1b1b" stroke-width="1.8" ' +
-                        'stroke-opacity="0.6" paint-order="stroke" pointer-events="none">' +
-                        escapeHtml(basemap.attribution) + '</text>');
-                }
-                parts.push('</svg>');
-                el.innerHTML = parts.join('');
             }
+            parts.push('<rect x="0" y="0" width="' + projector.W + '" height="' +
+                projector.H + '" fill="#f1f2ec"/>');
+        }
 
-            if (select) {
-                select.addEventListener('change', function() {
-                    draw(Number(select.value));
+        function pushMapLabels(parts, labelTrace, projector) {
+            (labelTrace.lon || []).forEach(function(lon, i) {
+                const lat = (labelTrace.lat || [])[i];
+                const text = (labelTrace.text || [])[i];
+                if (lat === undefined || !text) return;
+                const pt = projector.project([lon, lat]);
+                parts.push('<text x="' + pt[0].toFixed(1) + '" y="' + pt[1].toFixed(1) +
+                    '" text-anchor="middle" dominant-baseline="middle" font-size="11" ' +
+                    'font-weight="700" fill="#ffffff" stroke="#17324d" ' +
+                    'stroke-width="2.6" paint-order="stroke" stroke-linejoin="round" ' +
+                    'pointer-events="none">' + escapeHtml(text) + '</text>');
+            });
+        }
+
+        function pushMapAttribution(parts, basemap, projector) {
+            if (!basemap || !basemap.attribution) return;
+            parts.push('<text x="' + projector.PAD + '" y="' + (projector.H - 8) +
+                '" font-size="9" fill="#ffffff" stroke="#1b1b1b" stroke-width="1.8" ' +
+                'stroke-opacity="0.6" paint-order="stroke" pointer-events="none">' +
+                escapeHtml(basemap.attribution) + '</text>');
+        }
+
+        function mapLabelTraceFor(fig) {
+            if (!fig || !fig.data) return { lon: [], lat: [], text: [] };
+            return fig.data.find(function(trace) {
+                return trace.type === 'scattergeo' && trace.mode === 'text';
+            }) || { lon: [], lat: [], text: [] };
+        }
+
+        function mapFieldLayersFor(fig) {
+            const layers = {};
+            if (!fig || !fig.data) return layers;
+            const menus = (fig.layout && fig.layout.updatemenus) || [];
+            const buttons = (menus[0] && menus[0].buttons) || [];
+            buttons.forEach(function(btn, index) {
+                const args = btn.args || [];
+                const visible = (args[0] && args[0].visible) || [];
+                for (let i = 0; i < fig.data.length; i++) {
+                    const trace = fig.data[i];
+                    if (visible[i] && trace.type === 'choropleth') {
+                        layers['field:' + index] = {
+                            label: btn.label || trace.name || 'Layer',
+                            trace: trace
+                        };
+                        return;
+                    }
+                }
+            });
+            if (!Object.keys(layers).length) {
+                fig.data.forEach(function(trace, index) {
+                    if (trace.type === 'choropleth') {
+                        layers['field:' + index] = {
+                            label: trace.name || 'Layer',
+                            trace: trace
+                        };
+                    }
                 });
             }
-            draw(0);
+            return layers;
+        }
+
+        function updateMapSelection() {
+            const el = document.getElementById('fig-map');
+            if (!el) return;
+            const id = fieldSelect.value;
+            const active = id && id !== '__all__' ? id : '';
+            el.querySelectorAll('[data-field]').forEach(function(node) {
+                node.classList.toggle('selected', active !== '' &&
+                    node.getAttribute('data-field') === active);
+            });
+        }
+
+        function drawFieldMapLayer(el, legendEl, layer, labelTrace, basemap) {
+            const trace = layer.trace;
+            const features = (trace.geojson && trace.geojson.features) || [];
+            if (!features.length) {
+                el.innerHTML = '<p class="figure-fallback">No field boundaries available.</p>';
+                if (legendEl) legendEl.innerHTML = '';
+                return;
+            }
+            const projector = mapProjectorFor(features);
+            if (!projector) {
+                el.innerHTML = '<p class="figure-fallback">Field coordinates unavailable.</p>';
+                if (legendEl) legendEl.innerHTML = '';
+                return;
+            }
+            const W = projector.W, H = projector.H;
+            const zByLocation = {};
+            const cdByLocation = {};
+            (trace.locations || []).forEach(function(loc, i) {
+                zByLocation[loc] = trace.z ? trace.z[i] : null;
+                cdByLocation[loc] = trace.customdata ? trace.customdata[i] : null;
+            });
+            const zmin = trace.zmin == null ? 0 : Number(trace.zmin);
+            const zmax = trace.zmax == null ? 100 : Number(trace.zmax);
+            const zspan = (zmax - zmin) || 1;
+            const meta = trace.meta || {};
+            const digits = meta.digits == null ? 1 : Number(meta.digits);
+            const unit = meta.unit || '';
+            const scaleStops = trace.colorscale || [];
+
+            const parts = [];
+            parts.push('<svg viewBox="0 0 ' + W + ' ' + H +
+                '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Field map">');
+            pushMapBasemap(parts, basemap, projector);
+            features.forEach(function(feature) {
+                const props = feature.properties || {};
+                const fieldId = props.field_id || props.id || '';
+                const path = mapPathFor(feature.geometry, projector.project);
+                if (!path) return;
+                const zValue = zByLocation[fieldId];
+                const fill = (zValue === null || zValue === undefined || isNaN(zValue))
+                    ? '#cfcfcf'
+                    : mapScaleColor((Number(zValue) - zmin) / zspan, scaleStops);
+                const custom = cdByLocation[fieldId];
+                let tooltip = fieldId + '\\n' + (trace.name || layer.label) + ': ' +
+                    (zValue === null || zValue === undefined || isNaN(zValue)
+                        ? '—'
+                        : Number(zValue).toFixed(digits) + unit);
+                if (custom !== null && custom !== undefined && custom !== '') {
+                    tooltip += meta.custom === 'rank'
+                        ? ' (rank ' + custom + ')'
+                        : ' (' + custom + ')';
+                }
+                parts.push('<path d="' + path + '" fill="' + fill +
+                    '" fill-opacity="0.86" fill-rule="evenodd" stroke="#ffffff" ' +
+                    'stroke-width="1.5" data-field="' + escapeHtml(fieldId) + '">' +
+                    '<title>' + escapeHtml(tooltip) + '</title></path>');
+            });
+            pushMapLabels(parts, labelTrace, projector);
+
+            // Vertical colorbar/legend on the right.
+            const barX = W - 64;
+            const barY = 56;
+            const barH = H - 130;
+            const barW = 14;
+            const gradStops = (Array.isArray(scaleStops) ? scaleStops : []).map(function(stop) {
+                return '<stop offset="' + (Number(stop[0]) * 100).toFixed(1) +
+                    '%" stop-color="' + stop[1] + '"/>';
+            }).join('');
+            parts.push('<defs><linearGradient id="field-map-grad" x1="0" y1="1" x2="0" y2="0">' +
+                gradStops + '</linearGradient></defs>');
+            parts.push('<rect x="' + barX + '" y="' + barY + '" width="' + barW +
+                '" height="' + barH + '" fill="url(#field-map-grad)" stroke="#ffffff" ' +
+                'stroke-width="1.2" rx="2"/>');
+            [0, 0.5, 1].forEach(function(frac) {
+                const y = barY + barH * (1 - frac);
+                const value = zmin + zspan * frac;
+                const label = value.toFixed(frac === 0.5 && zspan <= 1 ? 2 : 0);
+                parts.push('<line x1="' + (barX + barW) + '" x2="' + (barX + barW + 4) +
+                    '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) +
+                    '" stroke="#ffffff" stroke-width="1"/>');
+                parts.push('<text x="' + (barX + barW + 7) + '" y="' + (y + 3).toFixed(1) +
+                    '" font-size="10" fill="#ffffff" stroke="#17324d" stroke-width="2" ' +
+                    'paint-order="stroke" stroke-linejoin="round">' + label + '</text>');
+            });
+            parts.push('<text x="' + projector.PAD + '" y="' + (projector.PAD + 12) +
+                '" font-size="12" font-weight="700" fill="#ffffff" stroke="#17324d" ' +
+                'stroke-width="2.6" paint-order="stroke" stroke-linejoin="round">' +
+                escapeHtml(trace.name || layer.label) + '</text>');
+            pushMapAttribution(parts, basemap, projector);
+            parts.push('</svg>');
+            el.innerHTML = parts.join('');
+            if (legendEl) legendEl.innerHTML = '';
+            updateMapSelection();
+        }
+
+        function drawSoilMapLayer(el, legendEl, metric, labelTrace, basemap) {
+            const features = featuresFor('__all__');
+            if (!features.length) {
+                el.innerHTML = '<p class="figure-fallback">No soil polygons available.</p>';
+                if (legendEl) legendEl.innerHTML = '';
+                return;
+            }
+            const projector = mapProjectorFor(features);
+            if (!projector) {
+                el.innerHTML = '<p class="figure-fallback">Soil polygon coordinates unavailable.</p>';
+                if (legendEl) legendEl.innerHTML = '';
+                return;
+            }
+            const style = soilStyleFor(metric, features);
+            const W = projector.W, H = projector.H;
+            const parts = [];
+            parts.push('<svg viewBox="0 0 ' + W + ' ' + H +
+                '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Soil-type map">');
+            pushMapBasemap(parts, basemap, projector);
+            features.forEach(function(feature) {
+                const props = feature.properties || {};
+                const path = mapPathFor(feature.geometry, projector.project);
+                if (!path) return;
+                const fill = style.colorFor(props);
+                const fieldId = props.field_id || '';
+                const titleLines = [(props.compname || 'Unknown soil')];
+                if (fieldId) titleLines[0] = 'Field ' + fieldId + ' · ' + titleLines[0];
+                if (props.texture) titleLines.push('Texture: ' + props.texture);
+                if (props.share != null) titleLines.push('Share of field: ' + props.share + '%');
+                if (props.clay != null) {
+                    titleLines.push('Clay ' + props.clay + '% · Silt ' + props.silt +
+                        '% · Sand ' + props.sand + '%');
+                }
+                if (props.om != null) titleLines.push('OM ' + props.om + '% · pH ' + props.ph);
+                if (props.awc != null) {
+                    titleLines.push('AWC ' + props.awc + ' cm/cm · CEC ' +
+                        props.cec + ' cmol(+)/kg');
+                }
+                parts.push('<path d="' + path + '" fill="' + fill +
+                    '" fill-opacity="0.88" fill-rule="evenodd" stroke="#ffffff" ' +
+                    'stroke-width="0.8" data-field="' + escapeHtml(fieldId) + '">' +
+                    '<title>' + escapeHtml(titleLines.join('\\n')) + '</title></path>');
+            });
+            pushMapLabels(parts, labelTrace, projector);
+            const title = SOIL_LAYER_TITLES[metric] || metric;
+            parts.push('<text x="' + projector.PAD + '" y="' + (projector.PAD + 12) +
+                '" font-size="12" font-weight="700" fill="#ffffff" stroke="#17324d" ' +
+                'stroke-width="2.6" paint-order="stroke" stroke-linejoin="round">' +
+                escapeHtml(title + ' (SSURGO)') + '</text>');
+            pushMapAttribution(parts, basemap, projector);
+            parts.push('</svg>');
+            el.innerHTML = parts.join('');
+            if (legendEl) legendEl.innerHTML = style.legendHtml;
+            updateMapSelection();
+        }
+
+        function renderFieldMap() {
+            const el = document.getElementById('fig-map');
+            if (!el) return;
+            const legendEl = document.getElementById('fig-map-legend');
+            const select = document.getElementById('field-map-layer');
+            const fig = (typeof figuresData !== 'undefined') ? figuresData.field_map : null;
+            const layers = mapFieldLayersFor(fig);
+            const labelTrace = mapLabelTraceFor(fig);
+            const basemap = soilDetail.basemap;
+
+            if (!select) return;
+
+            function draw() {
+                const value = select.value || '';
+                if (value.indexOf('soil:') === 0) {
+                    drawSoilMapLayer(el, legendEl, value.substring(5), labelTrace, basemap);
+                    return;
+                }
+                const layer = layers[value] || layers[Object.keys(layers)[0]];
+                if (!layer) {
+                    el.innerHTML = '<p class="figure-fallback">Figure unavailable for this grower.</p>';
+                    if (legendEl) legendEl.innerHTML = '';
+                    return;
+                }
+                drawFieldMapLayer(el, legendEl, layer, labelTrace, basemap);
+            }
+
+            if (!el.__mapClickBound) {
+                el.__mapClickBound = true;
+                el.addEventListener('click', function(ev) {
+                    const target = ev.target && ev.target.closest
+                        ? ev.target.closest('[data-field]') : null;
+                    if (!target) return;
+                    const fieldId = target.getAttribute('data-field');
+                    if (!fieldId) return;
+                    fieldSelect.value = fieldId;
+                    updateSoilDetail();
+                });
+            }
+            if (!select.__mapChangeBound) {
+                select.__mapChangeBound = true;
+                select.addEventListener('change', draw);
+            }
+            draw();
         }
 
         buildFieldSelect();
         fieldSelect.addEventListener('change', updateSoilDetail);
-        mapMetricSelect.addEventListener('change', function() {
-            renderSoilMap(fieldSelect.value);
-        });
         attrSelect.addEventListener('change', function() {
-            renderSoilProfile(fieldSelect.value);
+            if (fieldSelect.value) renderSoilProfile(fieldSelect.value);
         });
         document.getElementById('soil-csv-btn').addEventListener('click', downloadSoilCsv);
-        updateSoilDetail();
         renderFieldMap();
+        updateSoilDetail();
+
     </script>
     """
 
@@ -2222,7 +2291,7 @@ def render_html(
     soil_figure_card_html = ""
     if has_soil_figure:
         soil_figure_card_html = """
-            <div class="col-lg-6">
+            <div class="col-lg-12">
                 <div class="figure-card">
                     <div class="figure-card-header">
                         <h3>🗂️ SSURGO Suitability (custom)</h3>
@@ -2238,7 +2307,6 @@ def render_html(
                 </div>
             </div>
         """
-    map_col_class = "col-lg-6" if has_soil_figure else "col-lg-12"
 
     # Same rule for the suitability score table: hide it when the soil
     # suitability card is suppressed and let the risk table take the row.
@@ -2263,84 +2331,84 @@ def render_html(
         """
 
     detail_sections_html = f"""
-        <!-- Figure Grid (2x2 responsive) -->
-        <div class="row">
-            <div class="col-lg-6">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <h3>📈 NDVI Variability</h3>
-                    </div>
-                    <div class="figure-card-body">
-                        <div id="fig-ndvi" class="figure-container"></div>
-                        <small class="text-muted">
-                            Field-by-year vegetation index of growing-season composite
-                            means (not crop-adjusted).
-                            Low NDVI or high variability may indicate stress or management
-                            differences. Corn/Soybean season counts vary by field; fewer than
-                            three seasons is low-confidence. Cross-year change also reflects
-                            crop rotation and differing scene counts and dates, so compare
-                            fields within one season rather than across years.
-                        </small>
-                    </div>
-                </div>
-            </div>
+         <!-- Main row: Field Map (left 50%) + Climate & NDVI (right 50%) -->
+         <div class="row main-split-row">
+             <div class="col-lg-6">
+                 <div class="figure-card" id="map-card">
+                     <div class="figure-card-header">
+                         <div class="card-head-flex">
+                             <h3>🗺️ Field Map</h3>
+                             <div class="soil-control">
+                                 <label for="field-map-layer">Layer</label>
+                                 <select id="field-map-layer" aria-label="Field map layer">
+                                     {field_map_layer_options}
+                                 </select>
+                             </div>
+                         </div>
+                     </div>
+                     <div class="figure-card-body">
+                         <div id="fig-map" class="figure-container"></div>
+                         <div id="fig-map-legend" class="soil-map-legend"></div>
+                         <small class="text-muted">
+                             Default layer: {story_label}. {story_caption}
+                             Use the dropdown to switch field metrics or color the map
+                             by a soil attribute. Click a field to load its SSURGO soil
+                             details in the Field Details panel below. Field IDs are
+                             labelled on the map. Satellite imagery is embedded in the
+                             file, so no network requests are made at view time.
+                         </small>
+                     </div>
+                 </div>
+             </div>
 
-            <div class="col-lg-6">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <h3>🌧️ Climate Context</h3>
-                    </div>
-                    <div class="figure-card-body">
-                        <div id="fig-climate" class="figure-container"></div>
-                        <div id="fig-climate-heat" class="figure-container" style="margin-top: 1.5rem;"></div>
-                        <small class="text-muted">
-                            Farm-level weather: growing-season precipitation and GDD units
-                            (heat for maturity); heat days show extreme-temperature stress.
-                            Weather is uniform across fields in this demo and shown for context only;
-                            it is not a field-level risk driver.
-                        </small>
-                    </div>
-                </div>
-            </div>
-        </div>
+             <div class="col-lg-6">
+                 <div class="climate-ndvi-scroll">
+                     <div class="figure-card">
+                         <div class="figure-card-header">
+                             <h3>🌧️ Climate Context</h3>
+                         </div>
+                         <div class="figure-card-body">
+                             <div id="fig-climate" class="figure-container"></div>
+                             <small class="text-muted">
+                                 Farm-level weather: growing-season precipitation and GDD units
+                                 (heat for maturity); heat days show extreme-temperature stress.
+                                 Weather is uniform across fields in this demo and shown for context only;
+                                 it is not a field-level risk driver.
+                             </small>
+                         </div>
+                     </div>
 
-        <div class="row">
-            <div class="{map_col_class}">
-                <div class="figure-card">
-                    <div class="figure-card-header">
-                        <div class="card-head-flex">
-                            <h3>🗺️ Field Map</h3>
-                            <div class="soil-control">
-                                <label for="field-map-layer">Layer</label>
-                                <select id="field-map-layer" aria-label="Field map layer">
-                                    {field_map_layer_options}
-                                </select>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="figure-card-body">
-                        <div id="fig-map" class="figure-container"></div>
-                        <small class="text-muted">
-                            Default layer: {story_label}. {story_caption}
-                            Use the dropdown to switch to SSURGO Suitability (custom)
-                            or the analyst Field Risk Index. Field IDs are labelled on
-                            the map. Satellite imagery is embedded in the file, so no
-                            network requests are made at view time.
-                        </small>
-                    </div>
-                </div>
-            </div>
-            {soil_figure_card_html}
-        </div>
+                     <div class="figure-card">
+                         <div class="figure-card-header">
+                             <h3>📈 NDVI Variability</h3>
+                         </div>
+                         <div class="figure-card-body">
+                             <div id="fig-ndvi" class="figure-container"></div>
+                             <small class="text-muted">
+                                 Field-by-year vegetation index of growing-season composite
+                                 means (not crop-adjusted).
+                                 Low NDVI or high variability may indicate stress or management
+                                 differences. Corn/Soybean season counts vary by field; fewer than
+                                 three seasons is low-confidence. Cross-year change also reflects
+                                 crop rotation and differing scene counts and dates, so compare
+                                 fields within one season rather than across years.
+                             </small>
+                         </div>
+                     </div>
+                 </div>
+             </div>
+         </div>
 
-        <!-- Transparent SSURGO constraint profile (full width) -->
+         <!-- Full-width Field Details panel -->
+         {soil_card_html}
+
+         {soil_figure_card_html}
+
+         <!-- Transparent SSURGO constraint profile (full width) -->
         {constraint_card_html}
 
         <!-- USDA texture triangle (full width) -->
         {texture_card_html}
-
-        <!-- SSURGO soil detail (full width) -->
-        {soil_card_html}
 
         <!-- Scores Tables -->
         <div class="row">
@@ -2426,7 +2494,7 @@ def render_html(
         /* ----- Minimal grid / utility classes (replaces Bootstrap) ----- */
         .container-lg {{
             width: 100%;
-            max-width: 1200px;
+            max-width: 1400px;
             margin: 0 auto;
             padding: 0 1rem;
         }}
@@ -2443,7 +2511,45 @@ def render_html(
         }}
 
         @media (min-width: 992px) {{
+            .col-lg-4 {{ width: 33.3333%; }}
             .col-lg-6 {{ width: 50%; }}
+            .col-lg-8 {{ width: 66.6667%; }}
+            .row > .col-lg-4 {{ width: 33.3333%; }}
+            .row > .col-lg-6 {{ width: 50%; }}
+            .row > .col-lg-8 {{ width: 66.6667%; }}
+        }}
+        .climate-ndvi-scroll {{
+            display: flex;
+            flex-direction: column;
+            gap: 2rem;
+        }}
+
+        .climate-ndvi-scroll > .figure-card {{
+            margin-bottom: 0;
+        }}
+
+        #map-card {{
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+        }}
+
+        @media (min-width: 992px) {{
+            .main-split-row {{
+                align-items: stretch;
+            }}
+
+            .main-split-row > .col-lg-6:last-child {{
+                position: relative;
+                min-width: 0;
+            }}
+
+            .main-split-row .climate-ndvi-scroll {{
+                position: absolute;
+                inset: 0 0.75rem;
+                overflow-y: auto;
+                padding-right: 0.25rem;
+            }}
         }}
 
         .text-muted {{ color: #6c757d; }}
@@ -2507,7 +2613,6 @@ def render_html(
             box-shadow: 0 2px 8px rgba(0,0,0,0.08);
             padding: 0;
             margin-bottom: 2rem;
-            overflow: hidden;
             transition: transform 0.3s, box-shadow 0.3s;
         }}
 
@@ -2519,7 +2624,7 @@ def render_html(
         .figure-card-header {{
             background: linear-gradient(135deg, var(--primary-color) 0%, #1e3a5f 100%);
             color: white;
-            padding: 1rem 1.5rem;
+            padding: 0.5rem 1.5rem;
             border-bottom: 3px solid var(--secondary-color);
         }}
 
@@ -2772,7 +2877,6 @@ def render_html(
 
         renderFigure('ndvi', 'fig-ndvi');
         renderFigure('climate', 'fig-climate');
-        renderFigure('climate_heat', 'fig-climate-heat');
         // The field map is drawn as an inline SVG in the soil-detail script so
         // it can share the embedded satellite backdrop with the soil-type map.
         renderFigure('soil', 'fig-soil');
@@ -3088,7 +3192,7 @@ def render_html(
         initTextureControls();
 
         window.addEventListener('resize', () => {{
-            ['fig-ndvi', 'fig-climate', 'fig-climate-heat', 'fig-map', 'fig-soil', 'fig-texture', 'fig-constraints',
+            ['fig-ndvi', 'fig-climate', 'fig-map', 'fig-soil', 'fig-texture', 'fig-constraints',
              'fig-brief-season', 'fig-brief-drainage-mix', 'fig-brief-drainage-loss'].forEach(id => {{
                 const el = document.getElementById(id);
                 if (el && el.data) Plotly.Plots.resize(id);
